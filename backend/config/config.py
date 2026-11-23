@@ -95,7 +95,8 @@ def create_app():
     # Configuração do Swagger UI
     from flask_swagger_ui import get_swaggerui_blueprint
     SWAGGER_URL = '/docs'
-    API_URL = '/static/swagger.yaml'
+    # Servido a partir do swagger.yaml versionado (a pasta static/ não vai para o deploy).
+    API_URL = '/swagger.yaml'
     swaggerui_blueprint = get_swaggerui_blueprint(
         SWAGGER_URL,
         API_URL,
@@ -109,4 +110,4 @@ def create_app():
         apply_pending_columns(db)
         backfill_texto_busca(db)
 
-    return app
+    return app

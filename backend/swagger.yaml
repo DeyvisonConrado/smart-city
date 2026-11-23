@@ -6,8 +6,14 @@ info:
 servers:
   - url: http://localhost:5000
     description: Servidor Local
-  - url: https://smart-city-0r5m.onrender.com
+  - url: https://smart-city-z13w.onrender.com
     description: Servidor de Produção (Render)
+
+tags:
+  - name: Autenticação
+  - name: Demandas
+  - name: Painel do gestor
+    description: Indicadores operacionais (somente perfil gestor).
 
 components:
   securitySchemes:
@@ -71,6 +77,45 @@ components:
           nullable: true
           description: URL pública da foto (null quando a demanda não tem foto).
           example: http://192.168.0.10:5000/api/demandas/fotos/3f2a9c1e0b7d4e6fa1c2b3d4e5f60718.jpg
+        region:
+          type: string
+          nullable: true
+          enum: [CENTRO, NORTE, SUL, LESTE, OESTE]
+          example: NORTE
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Quando a demanda foi concluída ou recusada (base do tempo médio de atendimento).
+
+    MetricasResponse:
+      type: object
+      properties:
+        total:
+          type: integer
+          example: 12
+        por_status:
+          type: object
+          example: {"PENDING": 5, "IN_PROGRESS": 3, "RESOLVED": 3, "REJECTED": 1}
+        por_categoria:
+          type: object
+          example: {"ROAD_MAINTENANCE": 6, "PUBLIC_LIGHTING": 2, "GARBAGE_COLLECTION": 1, "SANITATION": 1, "INSPECTION": 0, "OTHER": 2}
+        por_regiao:
+          type: object
+          example: {"CENTRO": 4, "NORTE": 3, "SUL": 1, "LESTE": 0, "OESTE": 0, "NAO_INFORMADA": 4}
+        atendidas:
+          type: integer
+          description: Demandas concluídas ou recusadas que entram no tempo médio.
+          example: 4
+        tempo_medio_atendimento_horas:
+          type: number
+          nullable: true
+          description: Média do registro até a conclusão/recusa, em horas (null sem demandas atendidas).
+          example: 36.4
+        taxa_resolucao:
+          type: number
+          description: Concluídas / total (0 a 1).
+          example: 0.25
 
     StandardResponse:
       type: object
@@ -277,7 +322,11 @@ paths:
 
   /auth/update:
     patch:
-      summary: Atualizar Perfil / Role
+      summary: Atualizar nome e/ou senha do próprio usuário
+      description: >-
+        Aceita apenas `username` e `password`. O perfil de acesso (`role`) não pode ser alterado
+        por esta rota (responde 403); contas de gestor são criadas no servidor com
+        `flask --app config.config:create_app create-gestor`.
       tags:
         - Autenticação
       security:
@@ -289,10 +338,15 @@ paths:
             schema:
               type: object
               properties:
-                role:
+                username:
                   type: string
-                  enum: [cidadao, gestor]
-                  example: gestor
+                  minLength: 3
+                  maxLength: 50
+                  example: Ana Maria
+                password:
+                  type: string
+                  minLength: 6
+                  example: novaSenha123
       responses:
         '200':
           description: Perfil atualizado com sucesso.
@@ -319,6 +373,16 @@ paths:
                   data: null
                   message: "Nenhum dado fornecido"
                   status_code: 400
+        '403':
+          description: Tentativa de alterar o perfil de acesso (role).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+                example:
+                  data: null
+                  message: "O perfil de acesso não pode ser alterado por esta rota."
+                  status_code: 403
         '404':
           description: Usuário não encontrado.
           content:
@@ -343,6 +407,10 @@ paths:
   /auth/refresh:
     post:
       summary: Atualizar Token (Refresh Token)
+      description: >-
+        Recebe o `refresh_token` do login e devolve um par novo. O access token NÃO é aceito
+        aqui (cada JWT carrega `type: access|refresh`), e cada refresh token só pode ser usado
+        uma vez. Da mesma forma, o refresh token não é aceito como credencial nas rotas protegidas.
       tags:
         - Autenticação
       requestBody:
@@ -388,7 +456,7 @@ paths:
                   message: "Refresh token não fornecido"
                   status_code: 400
         '401':
-          description: Token inválido, expirado ou já utilizado.
+          description: Token inválido, expirado, já utilizado ou que não é um refresh token (ex. access token).
           content:
             application/json:
               schema:
@@ -401,6 +469,7 @@ paths:
   /auth/logout:
     get:
       summary: Realizar Logout
+      description: Invalida o access token e desativa as notificações push do aparelho desta conta.
       tags:
         - Autenticação
       security:
@@ -442,6 +511,90 @@ paths:
                   message: "Token não fornecido"
                   status_code: 401
 
+  /auth/push-token:
+    put:
+      summary: Registrar o aparelho para notificações push
+      description: >-
+        Guarda o Expo push token do aparelho logado. Quando um gestor muda o status de uma
+        demanda, o autor recebe "Sua demanda foi atualizada" pela Expo Push API. Um token
+        pertence a uma conta por vez.
+      tags:
+        - Autenticação
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  example: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+      responses:
+        '200':
+          description: Notificações ativadas neste aparelho.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardResponse'
+        '400':
+          description: Token ausente ou fora do formato Expo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+        '401':
+          description: Não autenticado.
+    delete:
+      summary: Desativar notificações push do aparelho
+      tags:
+        - Autenticação
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Notificações desativadas neste aparelho.
+        '401':
+          description: Não autenticado.
+
+  /api/demandas/metricas:
+    get:
+      summary: Indicadores do painel do gestor
+      description: >-
+        Total de demandas, distribuição por status, categoria e região, tempo médio de
+        atendimento e taxa de resolução. Exige token E perfil gestor (middleware required_role).
+      tags:
+        - Painel do gestor
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Indicadores calculados sobre todas as demandas.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MetricasResponse'
+        '401':
+          description: Não autenticado.
+        '403':
+          description: Usuário autenticado sem perfil gestor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+                example:
+                  data: null
+                  message: "Acesso restrito a gestores públicos."
+                  status_code: 403
+
   /api/demandas:
     get:
       summary: Listar Demandas
@@ -473,6 +626,12 @@ paths:
           schema:
             type: string
             enum: [baixa, media, alta, urgente]
+        - in: query
+          name: regiao
+          description: Região da cidade informada no registro.
+          schema:
+            type: string
+            enum: [CENTRO, NORTE, SUL, LESTE, OESTE]
         - in: query
           name: page
           schema:
@@ -583,6 +742,11 @@ paths:
                   type: string
                   enum: [baixa, media, alta, urgente]
                   example: alta
+                regiao:
+                  type: string
+                  nullable: true
+                  enum: [CENTRO, NORTE, SUL, LESTE, OESTE]
+                  example: NORTE
       responses:
         '201':
           description: Demanda Criada com sucesso.
@@ -677,7 +841,10 @@ paths:
 
     patch:
       summary: Atualizar Demanda
-      description: Cidadão edita as próprias (se abertas). Gestor edita status/prioridade de qualquer uma.
+      description: >-
+        Cidadão edita as próprias (se pendentes) e não altera o status. Gestor edita qualquer
+        uma; quando muda o `status`, o autor recebe uma notificação push e a conclusão/recusa
+        grava `resolvedAt`.
       tags:
         - Demandas
       security:
@@ -701,6 +868,10 @@ paths:
                 prioridade:
                   type: string
                   enum: [baixa, media, alta, urgente]
+                regiao:
+                  type: string
+                  nullable: true
+                  enum: [CENTRO, NORTE, SUL, LESTE, OESTE]
       responses:
         '200':
           description: Demanda atualizada com sucesso.

@@ -103,7 +103,8 @@ Por favor, acessar a sessão 8 (Estrutura geral da API).
 
 ## 5 Localização da Documentação
 
-A documentação completa da API pode ser encontrada no link: https://documenter.getpostman.com/view/47073825/2sBXwvHTeT
+- **Swagger / OpenAPI (interativo):** `/docs` no servidor — publicado em https://smart-city-z13w.onrender.com/docs/ (localmente: http://localhost:5000/docs/). A especificação fica em [`backend/swagger.yaml`](backend/swagger.yaml) e é servida em `/swagger.yaml`.
+- **Postman:** https://documenter.getpostman.com/view/47073825/2sBXwvHTeT
 
 ---
 
