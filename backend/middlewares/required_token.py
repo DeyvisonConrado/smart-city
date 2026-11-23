@@ -27,6 +27,11 @@ def required_token(f):
         except jwt.InvalidTokenError:
             return standard_response(message="Token inválido", status_code=401)
 
+        # O refresh token só serve para POST /auth/refresh, nunca como credencial de acesso.
+        # (Tokens antigos, sem `type`, continuam valendo como access até expirarem.)
+        if payload.get('type') == 'refresh':
+            return standard_response(message="Token inválido", status_code=401)
+
         if TokenUsedList.is_listed(payload['jti']):
             return standard_response(message="Token inválido", status_code=401)
         

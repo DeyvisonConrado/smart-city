@@ -8,10 +8,16 @@ from models.user import User
 from models.token_list import TokenUsedList
 
 
+# Tipo gravado no JWT: impede usar um token no lugar do outro (D-02). O access viaja em toda
+# requisição; se também renovasse a sessão, quem o capturasse manteria acesso indefinidamente.
+TOKEN_ACCESS = 'access'
+TOKEN_REFRESH = 'refresh'
+
+
 class AuthService:
 
     @staticmethod
-    def _generate_token(email:str, expires_in: timedelta) -> tuple[str, str]:
+    def _generate_token(email:str, expires_in: timedelta, token_type: str) -> tuple[str, str]:
         """Gera um access ou refresh token. Retorna (token, token_id)"""
         token_id = str(uuid.uuid4())
         expiration = datetime.now(timezone.utc) + expires_in
@@ -20,7 +26,8 @@ class AuthService:
             {
                 'email': email,
                 'exp': expiration,
-                'jti': token_id          
+                'jti': token_id,
+                'type': token_type,
             },
             current_app.config['SECRET_KEY'],
             algorithm='HS256'
@@ -52,8 +59,8 @@ class AuthService:
         if not user or not user.check_password(password):
             raise ValueError("E-mail ou senha incorretos.")
         
-        access_token, _ = AuthService._generate_token(email, timedelta(hours=1))
-        refresh_token, _ = AuthService._generate_token(email, timedelta(days=7))
+        access_token, _ = AuthService._generate_token(email, timedelta(hours=1), TOKEN_ACCESS)
+        refresh_token, _ = AuthService._generate_token(email, timedelta(days=7), TOKEN_REFRESH)
 
         return {
             'access_token': access_token,
@@ -74,14 +81,19 @@ class AuthService:
         except jwt.InvalidTokenError:
             raise ValueError("Refresh token inválido")
         
+        # Só o refresh token renova a sessão. Tokens sem `type` (emitidos antes desta regra)
+        # também são recusados: o usuário entra de novo e recebe o par novo.
+        if payload.get('type') != TOKEN_REFRESH:
+            raise ValueError("Refresh token inválido")
+
         if TokenUsedList.is_listed(payload['jti']):
             raise ValueError("Refresh Token já utilizado.")
         
         # invalidando o refresh token atual ao registrá-lo na tabela TokenUsedList
         TokenUsedList.add(payload['jti'])
 
-        new_access, _ = AuthService._generate_token(payload['email'], timedelta(hours=1))
-        new_refresh, _ = AuthService._generate_token(payload['email'], timedelta(days=7))
+        new_access, _ = AuthService._generate_token(payload['email'], timedelta(hours=1), TOKEN_ACCESS)
+        new_refresh, _ = AuthService._generate_token(payload['email'], timedelta(days=7), TOKEN_REFRESH)
 
         return  {
             'access_token': new_access,
