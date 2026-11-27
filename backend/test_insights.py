@@ -118,5 +118,75 @@ class InsightsServiceTestCase(unittest.TestCase):
                 InsightsService.recife()
 
 
+class InsightsRotaTestCase(unittest.TestCase):
+    """GET /api/insights/recife: só gestor, valida rpa e responde 503 sem Neon."""
+
+    def setUp(self):
+        os.environ['DATABASE_URL'] = 'sqlite:///:memory:'
+        from app import create_app
+        from config.extensions import db
+        from models.user import User
+
+        self.db = db
+        self.app = create_app()
+        self.app.config['TESTING'] = True
+        self.client = self.app.test_client()
+        self.ctx = self.app.app_context()
+        self.ctx.push()
+        db.create_all()
+        db.session.add(User(username='ana', email='ana@example.com', password='123456'))
+        db.session.add(User(username='gestora', email='gestora@example.com', password='123456', role='gestor'))
+        db.session.commit()
+
+        self.recife_patch = mock.patch.object(InsightsService, 'recife', return_value={'indicadores': {'total': 11374}})
+        self.recife = self.recife_patch.start()
+
+    def tearDown(self):
+        self.recife_patch.stop()
+        self.db.session.remove()
+        self.db.drop_all()
+        self.ctx.pop()
+
+    def _auth(self, email='gestora@example.com'):
+        response = self.client.post('/auth/login', json={'email': email, 'password': '123456'})
+        return {'Authorization': f"Bearer {response.get_json()['data']['access_token']}"}
+
+    def test_gestor_recebe_insights(self):
+        response = self.client.get('/api/insights/recife', headers=self._auth())
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()['data']['indicadores']['total'], 11374)
+        self.recife.assert_called_once_with(None)
+
+    def test_filtro_rpa(self):
+        response = self.client.get('/api/insights/recife?rpa=6', headers=self._auth())
+        self.assertEqual(response.status_code, 200)
+        self.recife.assert_called_once_with(6)
+
+    def test_rpa_invalida(self):
+        headers = self._auth()
+        for valor in ('abc', '0', '7', '-1', ''):
+            response = self.client.get(f'/api/insights/recife?rpa={valor}', headers=headers)
+            self.assertEqual(response.status_code, 400, valor)
+            self.assertEqual(response.get_json()['message'], 'Parâmetro rpa deve ser um número de 1 a 6.')
+        self.recife.assert_not_called()
+
+    def test_cidadao_proibido(self):
+        response = self.client.get('/api/insights/recife', headers=self._auth('ana@example.com'))
+        self.assertEqual(response.status_code, 403)
+        self.recife.assert_not_called()
+
+    def test_sem_token(self):
+        self.assertEqual(self.client.get('/api/insights/recife').status_code, 401)
+
+    def test_neon_indisponivel(self):
+        self.recife.side_effect = InsightsIndisponiveis('NEON_DATABASE_URL não configurada.')
+        response = self.client.get('/api/insights/recife', headers=self._auth())
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.get_json()['message'],
+            'Dados da pipeline indisponíveis no momento. Tente novamente em instantes.',
+        )
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -88,6 +88,43 @@ components:
           nullable: true
           description: Quando a demanda foi concluída ou recusada (base do tempo médio de atendimento).
 
+    InsightsRecifeResponse:
+      type: object
+      description: >-
+        Dados abertos da Central 156 (EMLURB) tratados pela pipeline etl-smart-city
+        (API CKAN -> MongoDB bronze -> transformação -> Neon prata).
+      properties:
+        filtro:
+          type: object
+          example: {"rpa": 6, "rpa_nome": "Sul"}
+        indicadores:
+          type: object
+          description: taxa_atendimento vai de 0 a 1 e é null quando o recorte não tem demandas.
+          example: {"total": 11374, "atendidas": 7662, "taxa_atendimento": 0.674, "em_andamento": 3712, "bairros": 94}
+        por_situacao:
+          type: array
+          items: {type: object}
+          example: [{"situacao": "Atendida", "total": 7662}, {"situacao": "Execucao", "total": 1439}]
+        top_servicos:
+          type: array
+          description: Cinco grupos de serviço com mais solicitações no recorte.
+          items: {type: object}
+          example: [{"grupo": "Iluminacao Publica", "total": 4118}]
+        por_rpa:
+          type: array
+          description: Sempre as seis RPAs, independentemente do filtro.
+          items: {type: object}
+          example: [{"rpa": 1, "nome": "Centro", "total": 1177}]
+        top_bairros:
+          type: array
+          description: Oito bairros com mais solicitações no recorte.
+          items: {type: object}
+          example: [{"bairro": "Boa Viagem", "total": 900}]
+        fonte:
+          type: object
+          description: Procedência da carga, conforme a tabela emlurb_156_auditoria.
+          example: {"nome": "Central 156 · EMLURB", "periodo_inicio": "2026-01-01", "periodo_fim": "2026-01-30", "origem_extracao": "API CKAN", "carga_id": "493f0d4547cf4b4dae36b160c4b6294a", "data_extracao": "2026-10-23T22:15:51.326000+00:00", "total_bronze": 11374, "total_final": 11374, "sem_coordenadas": 5291}
+
     MetricasResponse:
       type: object
       properties:
@@ -594,6 +631,63 @@ paths:
                   data: null
                   message: "Acesso restrito a gestores públicos."
                   status_code: 403
+
+  /api/insights/recife:
+    get:
+      summary: Insights da cidade (dados abertos da Central 156)
+      description: >-
+        Indicadores da Central 156 (EMLURB) lidos do Neon, a camada prata da pipeline de dados
+        do grupo (etl-smart-city). Consulta somente leitura, com cache de 10 minutos por filtro.
+        Exige token E perfil gestor.
+      tags:
+        - Painel do gestor
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: rpa
+          required: false
+          description: Região político-administrativa (1 Centro, 2 Norte, 3 Noroeste, 4 Oeste, 5 Sudoeste, 6 Sul).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 6
+      responses:
+        '200':
+          description: Indicadores do recorte.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/InsightsRecifeResponse'
+        '400':
+          description: rpa fora de 1 a 6.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+                example:
+                  data: null
+                  message: "Parâmetro rpa deve ser um número de 1 a 6."
+                  status_code: 400
+        '401':
+          description: Não autenticado.
+        '403':
+          description: Usuário autenticado sem perfil gestor.
+        '503':
+          description: Neon não configurado (NEON_DATABASE_URL) ou inacessível.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+                example:
+                  data: null
+                  message: "Dados da pipeline indisponíveis no momento. Tente novamente em instantes."
+                  status_code: 503
 
   /api/demandas:
     get:
