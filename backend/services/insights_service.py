@@ -54,11 +54,13 @@ class InsightsService:
 
         conn = None
         try:
-            conn = psycopg2.connect(url, connect_timeout=10)
+            # Pior caso: 5 s + 6 consultas x 3 s = 23 s, abaixo dos 30 s do worker do gunicorn
+            # (um worker síncrono atende a API toda; estourar o limite derrubaria outras rotas).
+            conn = psycopg2.connect(url, connect_timeout=5)
             conn.set_session(readonly=True)
             with conn.cursor() as cur:
                 # O pooler do Neon recusa statement_timeout na conexão; vale para esta transação.
-                cur.execute('SET LOCAL statement_timeout = 10000')
+                cur.execute('SET LOCAL statement_timeout = 3000')
                 brutos = {
                     'situacoes': contagem(cur, 'situacao'),
                     'grupos': contagem(cur, 'grupo_servico'),

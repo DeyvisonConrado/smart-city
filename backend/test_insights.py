@@ -118,6 +118,30 @@ class InsightsServiceTestCase(unittest.TestCase):
                 InsightsService.recife()
 
 
+class InsightsOrcamentoDeTempoTestCase(unittest.TestCase):
+    """O pior caso (conexão + todas as consultas no limite) cabe no timeout de 30 s do gunicorn."""
+
+    def test_pior_caso_abaixo_do_timeout_do_gunicorn(self):
+        import re
+        executados = []
+        cursor = mock.MagicMock()
+        cursor.execute.side_effect = lambda sql, params=None: executados.append(sql)
+        cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = (0, 0, 0, 0, None, None)
+        conn = mock.MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cursor
+
+        with mock.patch.dict(os.environ, {'NEON_DATABASE_URL': 'postgresql://x'}), \
+                mock.patch('services.insights_service.psycopg2.connect', return_value=conn) as connect:
+            InsightsService._consultar(6)
+
+        connect_timeout = connect.call_args.kwargs['connect_timeout']
+        timeout_ms = int(re.search(r'statement_timeout = (\d+)', executados[0]).group(1))
+        consultas = len(executados) - 1
+        pior_caso = connect_timeout + consultas * timeout_ms / 1000
+        self.assertLess(pior_caso, 25, f'{connect_timeout}s + {consultas} x {timeout_ms}ms')
+
+
 class InsightsRotaTestCase(unittest.TestCase):
     """GET /api/insights/recife: só gestor, valida rpa e responde 503 sem Neon."""
 
