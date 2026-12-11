@@ -16,12 +16,13 @@ const isDev = process.env.NODE_ENV !== "production";
 
 // Chakra UI (Emotion) injeta estilos inline e o Next.js usa scripts inline de hidratação:
 // por isso 'unsafe-inline' em style-src e script-src. 'unsafe-eval' só no modo dev (HMR).
+// A fonte Inter vem do Google Fonts (globals.css).
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   `img-src 'self' data: blob: ${apiOrigin}`.trim(),
-  "font-src 'self' data:",
+  "font-src 'self' data: https://fonts.gstatic.com",
   `connect-src 'self' ${apiOrigin}${isDev ? " ws://localhost:* http://localhost:*" : ""}`.trim(),
   "frame-ancestors 'none'",
   "base-uri 'self'",
