@@ -121,10 +121,12 @@ class DemandasTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(os.listdir(_UPLOAD_DIR), [])
 
-    def test_manager_can_upload_photo_to_any_demand(self):
+    def test_manager_cannot_upload_photo(self):
+        # Tabela 6.2: gestor só altera status e prioridade (antes podia enviar foto em qualquer demanda).
         demanda = self._criar()
         response = self._enviar_foto(demanda['id'], email='gestora@example.com')
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(os.listdir(_UPLOAD_DIR), [])
 
     def test_rejects_non_image_files(self):
         demanda = self._criar()

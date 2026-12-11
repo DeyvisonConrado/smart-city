@@ -34,12 +34,17 @@ def _is_pendente(demanda: Demanda) -> bool:
     return demanda.status in STATUS_PENDENTES
 
 
-def _garantir_pode_editar(demanda: Demanda, user: User) -> None:
-    """Cidadão só edita (dados ou foto) as próprias demandas, e apenas enquanto pendentes."""
-    if user.role == 'gestor':
-        return
+# Tabela 6.2: papéis que gerenciam demandas (não criam nem editam o conteúdo).
+PAPEIS_GESTAO = ('gestor', 'admin')
+# O que a gestão pode alterar numa demanda.
+CAMPOS_GESTAO = ('status', 'prioridade')
+CAMPOS_EDITAVEIS = ('titulo', 'descricao', 'categoria', 'localizacao', 'status', 'prioridade', 'regiao')
+
+
+def _garantir_pode_editar(demanda: Demanda, user: User, acao: str = 'demanda.edit') -> None:
+    """Conteúdo (dados ou foto) só pelo dono, e apenas enquanto a demanda está pendente (tabela 6.2)."""
     if demanda.usuario_id != user.id:
-        _negar(user, demanda, 'demanda.edit')
+        _negar(user, demanda, acao)
     if not _is_pendente(demanda):
         raise PermissionError('Apenas demandas pendentes podem ser editadas.')
 
@@ -98,6 +103,10 @@ class DemandaService:
             raise ValueError(erros)
 
         user = _get_user_by_email(email)
+        # Tabela 6.2: só o cidadão registra demandas.
+        if user.role != 'cidadao':
+            registrar_evento_seguranca('security.forbidden', usuario_id=user.id, acao='demanda.create', papel=user.role)
+            raise PermissionError('Apenas cidadãos podem registrar demandas.')
         dados = schema.load(data)
 
         demanda = Demanda(
@@ -186,17 +195,23 @@ class DemandaService:
         """
         Atualiza apenas os campos enviados.
         Regras:
-          - Cidadãos só editam as próprias demandas e não podem alterar status.
-          - Gestores podem editar qualquer campo de qualquer demanda.
+          - Cidadãos só editam as próprias demandas pendentes e não podem alterar status.
+          - Gestores só alteram status e prioridade (tabela 6.2), seguindo a máquina de estados.
         """
         demanda = _obter_ativa(demanda_id)
 
         user = _get_user_by_email(email)
 
-        _garantir_pode_editar(demanda, user)
-
-        if user.role != 'gestor' and 'status' in data:
-            raise PermissionError('Apenas gestores podem alterar o status de uma demanda.')
+        if user.role in PAPEIS_GESTAO:
+            # Tabela 6.2: gestão só muda status e prioridade, nunca o conteúdo do cidadão.
+            conteudo = sorted(c for c in CAMPOS_EDITAVEIS if c in data and c not in CAMPOS_GESTAO)
+            if conteudo:
+                _negar(user, demanda, 'demanda.edit_conteudo',
+                       'Gestores só podem alterar o status e a prioridade da demanda.')
+        else:
+            _garantir_pode_editar(demanda, user)
+            if 'status' in data:
+                raise PermissionError('Apenas gestores podem alterar o status de uma demanda.')
 
         schema = DemandaUpdateSchema()
         erros = schema.validate(data)
@@ -263,10 +278,11 @@ class DemandaService:
         demanda = _obter_ativa(demanda_id)
         user = _get_user_by_email(email)
 
-        if user.role != 'gestor' and demanda.usuario_id != user.id:
+        # Tabela 6.2: só o dono exclui (gestão não exclui demanda de cidadão).
+        if demanda.usuario_id != user.id:
             _negar(user, demanda, 'demanda.delete')
 
-        if user.role != 'gestor' and not _is_pendente(demanda):
+        if not _is_pendente(demanda):
             raise PermissionError('Apenas demandas com status "aberto" podem ser removidas.')
 
         demanda.deleted_at = datetime.datetime.utcnow()
@@ -283,7 +299,7 @@ class DemandaService:
         demanda = _obter_ativa(demanda_id)
 
         user = _get_user_by_email(email)
-        _garantir_pode_editar(demanda, user)
+        _garantir_pode_editar(demanda, user, 'demanda.foto')
 
         if arquivo is None or not arquivo.filename:
             raise ValueError({'foto': ['Envie uma imagem no campo "foto".']})

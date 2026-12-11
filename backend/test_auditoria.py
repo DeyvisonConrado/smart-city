@@ -223,6 +223,52 @@ class MaquinaDeEstadosTestCase(BaseAuditoriaTestCase):
         self.assertEqual(self._status(demanda_id, 'RESOLVED').status_code, 200)
 
 
+class RBACTabela62TestCase(BaseAuditoriaTestCase):
+    """Tabela 6.2: gestor só status/prioridade; só cidadão cria; dono edita/exclui enquanto pendente."""
+
+    def test_gestor_altera_status_e_prioridade(self):
+        demanda_id = self._criar()
+        resposta = self.client.patch(f'/api/demandas/{demanda_id}', json={'status': 'IN_PROGRESS', 'prioridade': 'alta'},
+                                     headers=self._auth('gestora@example.com'))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.get_json()['data']['demanda']['priority'], 'alta')
+
+    def test_gestor_nao_altera_conteudo(self):
+        demanda_id = self._criar()
+        for campo, valor in [('titulo', 'Título trocado pelo gestor'), ('descricao', 'Descrição trocada pelo gestor'),
+                             ('categoria', 'OTHER'), ('localizacao', 'Outro lugar'), ('regiao', 'SUL')]:
+            resposta = self.client.patch(f'/api/demandas/{demanda_id}', json={campo: valor},
+                                         headers=self._auth('gestora@example.com'))
+            self.assertEqual(resposta.status_code, 403, campo)
+        self.assertEqual(self._registros('security.forbidden')[-1].after['acao'], 'demanda.edit_conteudo')
+
+    def test_gestor_nao_cria_nem_exclui(self):
+        resposta = self.client.post('/api/demandas', json=DEMANDA, headers=self._auth('gestora@example.com'))
+        self.assertEqual(resposta.status_code, 403)
+        demanda_id = self._criar()
+        self.assertEqual(self.client.delete(f'/api/demandas/{demanda_id}', headers=self._auth('gestora@example.com')).status_code, 403)
+
+    def test_cidadao_nao_altera_status(self):
+        demanda_id = self._criar()
+        resposta = self.client.patch(f'/api/demandas/{demanda_id}', json={'status': 'IN_PROGRESS'}, headers=self._auth())
+        self.assertEqual(resposta.status_code, 403)
+
+    def test_cidadao_a_nao_mexe_na_demanda_do_cidadao_b(self):
+        # Cenário do risco R01 / evidência do RS14: isolamento entre cidadãos.
+        import io
+        demanda_id = self._criar('bruno@example.com')
+        ana = self._auth()
+        self.assertEqual(self.client.get(f'/api/demandas/{demanda_id}', headers=ana).status_code, 403)
+        self.assertEqual(self.client.patch(f'/api/demandas/{demanda_id}', json={'localizacao': 'Rua da Ana'}, headers=ana).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/demandas/{demanda_id}', headers=ana).status_code, 403)
+        foto = self.client.put(f'/api/demandas/{demanda_id}/foto', headers=ana, content_type='multipart/form-data',
+                               data={'foto': (io.BytesIO(b'\xff\xd8\xff\xe0' + b'0' * 32), 'f.jpg', 'image/jpeg')})
+        self.assertEqual(foto.status_code, 403)
+        lista = self.client.get('/api/demandas', headers=ana).get_json()['data']
+        self.assertEqual(lista['demandas'], [])
+        self.assertEqual(len(self._registros('security.forbidden')), 4)
+
+
 class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
     """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
 

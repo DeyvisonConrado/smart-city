@@ -22,6 +22,8 @@ class DemandaController:
             )
         except LookupError as e:
             return standard_response(message=str(e), status_code=404)
+        except PermissionError as e:
+            return standard_response(message=str(e), status_code=403)
         except ValueError as e:
             return standard_response(message='Dados inválidos.', data={'errors': e.args[0]}, status_code=422)
 
