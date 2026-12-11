@@ -321,5 +321,79 @@ class EscopoDoGestorTestCase(BaseFase8TestCase):
         resposta = self.client.patch(f'/api/demandas/{self.buraco}', json={'grupo_id': grupo.id}, headers=self._auth('ana@example.com'))
         self.assertEqual(resposta.status_code, 403)
 
+
+class GruposTestCase(BaseFase8TestCase):
+    """RS10: gestor gerencia grupos só no próprio departamento; exclusão lógica com 409."""
+
+    def _novo_grupo(self, nome='Equipe Norte', email='obras@example.com'):
+        return self.client.post('/api/grupos', json={'nome': nome}, headers=self._auth(email))
+
+    def test_cidadao_e_admin_nao_acessam_grupos(self):
+        for email in ('ana@example.com', 'admin@example.com'):
+            headers = self._auth(email)
+            self.assertEqual(self.client.get('/api/grupos', headers=headers).status_code, 403)
+            self.assertEqual(self.client.post('/api/grupos', json={'nome': 'Equipe X'}, headers=headers).status_code, 403)
+        self.assertEqual(self.client.get('/api/grupos').status_code, 401)
+
+    def test_cria_no_proprio_departamento_ignorando_o_corpo(self):
+        resposta = self.client.post('/api/grupos', json={'nome': 'Equipe Norte', 'departamento_id': self.luz.id},
+                                    headers=self._auth('obras@example.com'))
+        self.assertEqual(resposta.status_code, 400)  # campo extra é recusado (unknown=RAISE)
+        resposta = self._novo_grupo()
+        self.assertEqual(resposta.status_code, 201)
+        self.assertEqual(resposta.get_json()['data']['grupo']['departamentoId'], self.obras.id)
+        self.assertEqual(self._novo_grupo('equipe norte').status_code, 409)
+        self.assertEqual(self._registros('grupo.create')[-1].actor_email, 'obras@example.com')
+
+    def test_valida_e_sanitiza_nome(self):
+        for nome in ('ab', '<b>Equipe</b>', 'x' * 81, 123):
+            self.assertEqual(self._novo_grupo(nome).status_code, 400, nome)
+
+    def test_gestor_sem_departamento_nao_cria(self):
+        self.assertEqual(self._novo_grupo(email='semdepto@example.com').status_code, 403)
+
+    def test_lista_so_do_proprio_departamento(self):
+        self._novo_grupo('Equipe Obras')
+        self._novo_grupo('Equipe Luz', email='luz@example.com')
+        nomes = [g['nome'] for g in self.client.get('/api/grupos', headers=self._auth('obras@example.com')).get_json()['data']['grupos']]
+        self.assertEqual(nomes, ['Equipe Obras'])
+
+    def test_gestor_de_outro_departamento_nao_altera_nem_exclui(self):
+        grupo_id = self._novo_grupo().get_json()['data']['grupo']['id']
+        luz = self._auth('luz@example.com')
+        self.assertEqual(self.client.patch(f'/api/grupos/{grupo_id}', json={'nome': 'Tomado'}, headers=luz).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/grupos/{grupo_id}', headers=luz).status_code, 403)
+        self.assertEqual(db.session.get(Grupo, grupo_id).nome, 'Equipe Norte')
+        self.assertEqual(self._registros('security.forbidden')[-1].entity_type, 'grupo')
+
+    def test_renomeia_e_exclui_logicamente(self):
+        obras = self._auth('obras@example.com')
+        grupo_id = self._novo_grupo().get_json()['data']['grupo']['id']
+        self.assertEqual(self.client.patch(f'/api/grupos/{grupo_id}', json={'nome': 'Equipe Leste'}, headers=obras).status_code, 200)
+        self.assertEqual(self.client.delete(f'/api/grupos/{grupo_id}', headers=obras).status_code, 200)
+        grupo = db.session.get(Grupo, grupo_id)
+        self.assertEqual((grupo.nome, grupo.ativo), ('Equipe Leste', False))  # não foi apagado
+        self.assertEqual(self._registros('grupo.update')[-1].after, {'nome': 'Equipe Leste'})
+        self.assertEqual(len(self._registros('grupo.delete')), 1)
+
+    def test_exclusao_com_vinculos_responde_409_com_contagem(self):
+        obras = self._auth('obras@example.com')
+        grupo_id = self._novo_grupo().get_json()['data']['grupo']['id']
+        demanda_id = self._criar('Buraco na rua central')['id']
+        self.client.patch(f'/api/demandas/{demanda_id}', json={'grupo_id': grupo_id}, headers=obras)
+        gestor = User.get_user_by_email('obras2@example.com')
+        gestor.grupo_id = grupo_id
+        db.session.commit()
+        resposta = self.client.delete(f'/api/grupos/{grupo_id}', headers=obras)
+        self.assertEqual(resposta.status_code, 409)
+        self.assertEqual(resposta.get_json()['data'], {'membros': 1, 'demandas': 1})
+        self.assertTrue(db.session.get(Grupo, grupo_id).ativo)
+        inativar = self.client.patch(f'/api/grupos/{grupo_id}', json={'ativo': False}, headers=obras)
+        self.assertEqual(inativar.status_code, 409)
+
+    def test_grupo_inexistente_404(self):
+        self.assertEqual(self.client.delete('/api/grupos/999', headers=self._auth('obras@example.com')).status_code, 404)
+
+
 if __name__ == '__main__':
     unittest.main()
