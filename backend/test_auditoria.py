@@ -269,6 +269,23 @@ class RBACTabela62TestCase(BaseAuditoriaTestCase):
         self.assertEqual(len(self._registros('security.forbidden')), 4)
 
 
+class LoginComFalhaTestCase(BaseAuditoriaTestCase):
+    """auth.login_failed: registrado sem a senha e sem revelar nada na resposta."""
+
+    def test_login_com_falha_e_auditado_sem_senha(self):
+        resposta = self.client.post('/auth/login', json={'email': 'ana@example.com', 'password': 'Errada#123'})
+        self.assertEqual(resposta.status_code, 401)
+        registro = self._registros('auth.login_failed')[-1]
+        self.assertEqual(registro.actor_id, User.get_user_by_email('ana@example.com').id)
+        self.assertNotIn('Errada#123', json.dumps(registro.to_dict()))
+
+    def test_mesma_mensagem_para_conta_inexistente(self):
+        inexistente = self.client.post('/auth/login', json={'email': 'ninguem@example.com', 'password': 'Errada#123'})
+        existente = self.client.post('/auth/login', json={'email': 'ana@example.com', 'password': 'Errada#123'})
+        self.assertEqual(inexistente.get_json()['message'], existente.get_json()['message'])
+        self.assertIsNone(self._registros('auth.login_failed')[0].actor_id)
+
+
 class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
     """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
 

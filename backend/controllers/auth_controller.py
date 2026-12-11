@@ -101,6 +101,10 @@ class AuthController:
                 status_code=400
             )
         except ValueError as e:
+            # Só o id de uma conta existente vai para a auditoria; o e-mail digitado não é gravado.
+            existente = User.get_user_by_email(json_data.get('email')) if isinstance(json_data, dict) else None
+            registrar_evento_seguranca('auth.login_failed', usuario_id=existente.id if existente else None,
+                                       conta_existe=existente is not None)
             return standard_response(
                 message=str(e),
                 status_code=401
