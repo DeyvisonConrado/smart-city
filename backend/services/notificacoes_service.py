@@ -40,6 +40,10 @@ def montar_mensagem_status(token: str, demanda, status_novo: str) -> dict:
 
 
 def _post_expo(mensagens: list) -> None:
+    # Bandit B310: só HTTPS (EXPO_PUSH_URL vem do ambiente; file:// ou outro esquema é recusado).
+    if not EXPO_PUSH_URL.startswith('https://'):
+        logger.warning('[PUSH] EXPO_PUSH_URL precisa ser https://; notificação não enviada.')
+        return
     corpo = json.dumps(mensagens).encode('utf-8')
     requisicao = urllib.request.Request(
         EXPO_PUSH_URL,
@@ -48,7 +52,7 @@ def _post_expo(mensagens: list) -> None:
         method='POST',
     )
     try:
-        with urllib.request.urlopen(requisicao, timeout=10) as resposta:
+        with urllib.request.urlopen(requisicao, timeout=10) as resposta:  # nosec B310 (esquema validado acima)
             retorno = json.loads(resposta.read().decode('utf-8') or '{}')
         for ticket in retorno.get('data', []) if isinstance(retorno.get('data'), list) else []:
             if ticket.get('status') == 'error':

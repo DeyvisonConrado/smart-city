@@ -1,6 +1,18 @@
 """Testes de segurança da seção 9.6 do documento de requisitos (RS21).
 
-Cada classe cita o requisito que cobre. Rodar com: python -m unittest test_seguranca
+Cada classe cita o teste da seção 9.6 e o requisito que cobre:
+
+  Teste 1 (RS15) limitação de taxa ......... RateLimitTestCase
+  Teste 2 (RS17) escalada de privilégio .... EscaladaDePrivilegioTestCase
+  Teste 3 (RS18) tipos de token ............ TiposDeTokenTestCase
+  Teste 4 (RS17) tamanho do corpo .......... TamanhoDoCorpoTestCase
+  Teste 5 (RS16) cabeçalhos ................ CabecalhosTestCase
+  Teste 6 (RS16) CORS ...................... CorsTestCase
+  Teste 7 (RS19) falha do banco ............ FalhaDoBancoTestCase
+  Teste 8 (RS15) excesso por e-mail ........ RateLimitTestCase (11ª tentativa por hora)
+  Teste 9 (RS19) carga ..................... loadtest/k6-demandas.js (fora do unittest)
+
+Rodar com: python -m unittest test_seguranca
 """
 import io
 import os
@@ -61,6 +73,56 @@ class BaseSegurancaTestCase(unittest.TestCase):
         self.assertEqual(resposta.status_code, 201, resposta.get_json())
         return resposta.get_json()['data']['demanda']['id']
 
+
+
+class EscaladaDePrivilegioTestCase(BaseSegurancaTestCase):
+    """Teste 2 (RS17): cidadão não vira gestor por nenhuma rota pública."""
+
+    def test_patch_update_com_role_retorna_400_e_registra(self):
+        from models.audit_log import AuditLog
+        headers = self._auth()
+        for campos in ({'role': 'gestor'}, {'role': 'admin'}, {'email': 'novo@example.com'}, {'id': 1},
+                       {'password_hash': 'x'}, {'created_at': '2020-01-01'}):
+            resposta = self.client.patch('/auth/update', json=campos, headers=headers)
+            self.assertEqual(resposta.status_code, 400, campos)
+        self.assertEqual(User.get_user_by_email('ana@example.com').role, 'cidadao')
+        self.assertEqual(AuditLog.query.filter_by(action='security.privilege_escalation_attempt').count(), 6)
+
+    def test_cadastro_com_role_gestor_cria_cidadao(self):
+        self.client.post('/auth/register', json={'username': 'eva', 'email': 'eva@example.com', 'password': SENHA, 'role': 'gestor'})
+        self.assertEqual(User.get_user_by_email('eva@example.com').role, 'cidadao')
+
+    def test_cidadao_nao_acessa_rotas_de_gestor(self):
+        headers = self._auth()
+        self.assertEqual(self.client.get('/api/demandas/metricas', headers=headers).status_code, 403)
+        self.assertEqual(self.client.get('/api/insights/recife', headers=headers).status_code, 403)
+
+
+class TiposDeTokenTestCase(BaseSegurancaTestCase):
+    """Teste 3 (RS18): access e refresh não são intercambiáveis; refresh só vale uma vez."""
+
+    def _tokens(self):
+        dados = self.client.post('/auth/login', json={'email': 'ana@example.com', 'password': SENHA}).get_json()['data']
+        return dados['access_token'], dados['refresh_token']
+
+    def test_access_em_refresh_retorna_401(self):
+        access, _ = self._tokens()
+        self.assertEqual(self.client.post('/auth/refresh', json={'refresh_token': access}).status_code, 401)
+
+    def test_refresh_em_rota_protegida_retorna_401(self):
+        _, refresh = self._tokens()
+        self.assertEqual(self.client.get('/api/demandas', headers={'Authorization': f'Bearer {refresh}'}).status_code, 401)
+
+    def test_refresh_reutilizado_retorna_401(self):
+        _, refresh = self._tokens()
+        self.assertEqual(self.client.post('/auth/refresh', json={'refresh_token': refresh}).status_code, 200)
+        self.assertEqual(self.client.post('/auth/refresh', json={'refresh_token': refresh}).status_code, 401)
+
+    def test_access_revogado_no_logout(self):
+        access, _ = self._tokens()
+        headers = {'Authorization': f'Bearer {access}'}
+        self.assertEqual(self.client.get('/auth/logout', headers=headers).status_code, 200)
+        self.assertEqual(self.client.get('/auth/me', headers=headers).status_code, 401)
 
 class TamanhoDoCorpoTestCase(BaseSegurancaTestCase):
     """Teste 4 (RS17): 64 KB para JSON, 8 MB só no upload de foto; excesso vira 413 no envelope."""
