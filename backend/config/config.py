@@ -4,6 +4,7 @@ import sys
 import time
 from datetime import datetime
 from flask import Flask, abort, g, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_cors import CORS
 
 # Garante encoding UTF-8 no stdout (resolve acentuação no Windows)
@@ -31,7 +32,7 @@ from routes.insights_routes import insights_bp
 
 # middlewares
 from middlewares.error_handler import ErrorHandler
-from .extensions import db, bcrypt
+from .extensions import db, bcrypt, limiter
 from utils.schema_migrations import apply_pending_columns, backfill_texto_busca
 from dotenv import load_dotenv
 import os
@@ -80,8 +81,22 @@ def create_app():
     # RS17: demais requisições (JSON) aceitam no máximo 64 KB.
     app.config['MAX_JSON_BYTES'] = 64 * 1024
 
+    # RS15: IP real do cliente atrás do proxy do Render (mesmo IP no rate limit e nos logs).
+    proxies = int(os.getenv('TRUSTED_PROXY_COUNT', 1))
+    if proxies > 0:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies, x_host=proxies)
+
+    # RS15: Redis compartilha os contadores entre workers. Sem REDIS_URL, ou com o Redis
+    # fora do ar, usa memória local e a API continua no ar (in_memory_fallback).
+    app.config['RATELIMIT_STORAGE_URI'] = os.getenv('REDIS_URL') or 'memory://'
+    app.config['RATELIMIT_IN_MEMORY_FALLBACK_ENABLED'] = True
+    app.config['RATELIMIT_SWALLOW_ERRORS'] = True
+    app.config['RATELIMIT_HEADERS_ENABLED'] = True
+    app.config['RATELIMIT_ENABLED'] = os.getenv('RATELIMIT_ENABLED', '1') != '0'
+
     db.init_app(app)
     bcrypt.init_app(app)
+    limiter.init_app(app)
 
     CORS(app)
     ErrorHandler(app)

@@ -12,3 +12,6 @@ os.environ.setdefault('JWT_SECRET', JWT_SECRET_TESTE)
 os.environ.setdefault('DATABASE_URL', 'sqlite:///:memory:')
 # bcrypt com custo mínimo: os testes fazem centenas de logins.
 os.environ.setdefault('BCRYPT_LOG_ROUNDS', '4')
+
+# Rate limit desligado por padrão nos testes (centenas de logins); test_seguranca liga.
+os.environ.setdefault('RATELIMIT_ENABLED', '0')

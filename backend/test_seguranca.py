@@ -27,6 +27,10 @@ DEMANDA = {
 }
 
 
+def tearDownModule():
+    shutil.rmtree(_UPLOAD_DIR, ignore_errors=True)
+
+
 class BaseSegurancaTestCase(unittest.TestCase):
     def setUp(self):
         os.environ['DATABASE_URL'] = 'sqlite:///:memory:'
@@ -47,10 +51,6 @@ class BaseSegurancaTestCase(unittest.TestCase):
         self.ctx.pop()
         for name in os.listdir(_UPLOAD_DIR):
             os.remove(os.path.join(_UPLOAD_DIR, name))
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(_UPLOAD_DIR, ignore_errors=True)
 
     def _auth(self, email='ana@example.com'):
         token = self.client.post('/auth/login', json={'email': email, 'password': SENHA}).get_json()['data']['access_token']
@@ -120,6 +120,90 @@ class ErrosGenericosTestCase(BaseSegurancaTestCase):
         for proibido in ('SELECT', 'Traceback', 'x.py', 'segredo'):
             self.assertNotIn(proibido, texto)
 
+
+
+class RateLimitTestCase(BaseSegurancaTestCase):
+    """Testes 1 e 8 (RS15): limites por IP, por e-mail e por usuário; 429 com Retry-After."""
+
+    def setUp(self):
+        os.environ['RATELIMIT_ENABLED'] = '1'
+        os.environ.pop('REDIS_URL', None)  # memória local nos testes
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        os.environ['RATELIMIT_ENABLED'] = '0'
+
+    def _login(self, email='ana@example.com', senha='Errada#123', ip='10.0.0.1'):
+        return self.client.post('/auth/login', json={'email': email, 'password': senha},
+                                environ_overrides={'REMOTE_ADDR': ip})
+
+    def _assert_429(self, resposta):
+        self.assertEqual(resposta.status_code, 429)
+        dados = resposta.get_json()
+        self.assertEqual(dados['status_code'], 429)
+        self.assertGreaterEqual(int(resposta.headers['Retry-After']), 1)
+        self.assertNotIn('e-mail', dados['message'].lower())
+
+    def test_sexta_tentativa_de_login_por_minuto_recebe_429(self):
+        for i in range(5):
+            self.assertEqual(self._login(email=f'u{i}@example.com').status_code, 401)
+        with self.assertLogs('seguranca', level='WARNING') as logs:
+            self._assert_429(self._login(email='u9@example.com'))
+        self.assertEqual(logs.records[-1].event, 'security.rate_limited')
+        self.assertEqual(logs.records[-1].dados['rota'], '/auth/login')
+        # Outro IP não é afetado.
+        self.assertEqual(self._login(ip='10.0.0.2').status_code, 401)
+
+    def test_decima_primeira_tentativa_por_hora_por_email_recebe_429(self):
+        # IPs diferentes (driblando o limite por IP), mesmo e-mail com variação de maiúsculas.
+        for i in range(10):
+            email = 'ANA@Example.com' if i % 2 else 'ana@example.com'
+            self.assertEqual(self._login(email=email, ip=f'10.1.0.{i}').status_code, 401)
+        self._assert_429(self._login(ip='10.1.0.99'))
+        # Mensagem igual para e-mail inexistente: não revela se a conta existe.
+        for i in range(10):
+            self._login(email='ninguem@example.com', ip=f'10.2.0.{i}')
+        self.assertEqual(self._login(email='ninguem@example.com', ip='10.2.0.99').get_json()['message'],
+                         self._login(ip='10.1.0.98').get_json()['message'])
+
+    def test_cadastro_limitado_a_5_por_hora_por_ip(self):
+        for i in range(5):
+            self.client.post('/auth/register', json={'username': f'pessoa{i}', 'email': f'p{i}@example.com', 'password': SENHA})
+        self._assert_429(self.client.post('/auth/register', json={'username': 'pessoa9', 'email': 'p9@example.com', 'password': SENHA}))
+
+    def test_criacao_de_demanda_limitada_por_usuario(self):
+        headers = self._auth()
+        for i in range(20):
+            resposta = self.client.post('/api/demandas', json={**DEMANDA, 'titulo': f'Demanda número {i}'}, headers=headers,
+                                        environ_overrides={'REMOTE_ADDR': f'10.3.0.{i}'})
+            self.assertEqual(resposta.status_code, 201)
+        self._assert_429(self.client.post('/api/demandas', json={**DEMANDA, 'titulo': 'Demanda número 99'}, headers=headers))
+        # Outro usuário, mesmo IP: não é afetado.
+        resposta = self.client.post('/api/demandas', json={**DEMANDA, 'titulo': 'Demanda do Bruno'}, headers=self._auth('bruno@example.com'))
+        self.assertEqual(resposta.status_code, 201)
+
+    def test_limite_geral_por_ip(self):
+        headers = self._auth()
+        for _ in range(120):
+            self.assertEqual(self.client.get('/api/demandas', headers=headers).status_code, 200)
+        self._assert_429(self.client.get('/api/demandas', headers=headers))
+
+    def test_health_nao_e_limitado(self):
+        for _ in range(130):
+            self.assertEqual(self.client.get('/health').status_code, 200)
+
+    def test_redis_fora_do_ar_nao_derruba_a_api(self):
+        os.environ['REDIS_URL'] = 'redis://127.0.0.1:1/0'  # porta sem servidor
+        try:
+            app = create_app()
+            app.config['TESTING'] = True
+            with app.app_context():
+                db.create_all()
+                resposta = app.test_client().get('/health')
+        finally:
+            os.environ.pop('REDIS_URL', None)
+        self.assertEqual(resposta.status_code, 200)
 
 if __name__ == '__main__':
     unittest.main()

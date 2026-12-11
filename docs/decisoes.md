@@ -93,3 +93,15 @@ Listagem e detalhe geram log INFO (`event=demanda.list` / `demanda.view`) com id
 papel, filtros usados (só os nomes) e total, sem dado pessoal. Na tabela `audit_log` só
 entram os acessos de gestor/admin a demandas de terceiros, para não gravar uma linha por
 consulta do próprio cidadão.
+
+### D16. Rate limit (RS15)
+
+- Chave "por usuário" (criação de demanda e foto) = e-mail do JWT, que é o identificador
+  único gravado no token (o token não carrega o id numérico). Sem token válido, cai no IP.
+- Sem `REDIS_URL`, os contadores ficam na memória de **cada worker** do gunicorn: com 2
+  workers, o limite efetivo pode chegar ao dobro. Em produção, configure o Redis.
+- 429 vai só para o log (`event=security.rate_limited`), não para `audit_log`, para que um
+  ataque de volume não encha o banco.
+- `RATELIMIT_ENABLED=0` desliga o limitador (usado só nos testes, que fazem centenas de
+  logins); o padrão é ligado. `test_seguranca.py` liga o limitador explicitamente.
+- `/health` e `/health/ready` ficam fora do limite.

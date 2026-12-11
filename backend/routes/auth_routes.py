@@ -1,12 +1,17 @@
 from flask import Blueprint
 from controllers.auth_controller import AuthController
+from config.extensions import limiter
 from middlewares.required_token import required_token
+from utils.rate_limit import LIMITE_CADASTRO_IP, LIMITE_LOGIN_EMAIL, LIMITE_LOGIN_IP, chave_email_login
 
 auth_bp = Blueprint('auth', __name__, url_prefix='/auth')
 
 # A rota apenas define o endpoint e o método, delegando a lógica para o Controller
-auth_bp.route('/register', methods=['POST'])(AuthController.register)
-auth_bp.route('/login', methods=['POST'])(AuthController.login)
+# RS15: cadastro 5/h por IP; login 5/min por IP e 10/h por e-mail normalizado.
+auth_bp.route('/register', methods=['POST'])(limiter.limit(LIMITE_CADASTRO_IP)(AuthController.register))
+auth_bp.route('/login', methods=['POST'])(
+    limiter.limit(LIMITE_LOGIN_IP)(limiter.limit(LIMITE_LOGIN_EMAIL, key_func=chave_email_login)(AuthController.login))
+)
 auth_bp.route('/refresh', methods=['POST'])(AuthController.refresh)
 auth_bp.route('/logout',methods=['GET'])(required_token(AuthController.logout))
 auth_bp.route('/me', methods=['GET'])(required_token(AuthController.get_me))

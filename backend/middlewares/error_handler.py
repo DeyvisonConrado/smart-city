@@ -26,6 +26,7 @@ class ErrorHandler:
         app.register_error_handler(404, self.handle_not_found)
         app.register_error_handler(405, self.handle_method_not_allowed)
         app.register_error_handler(413, self.handle_payload_too_large)
+        app.register_error_handler(429, self.handle_too_many_requests)
         app.register_error_handler(Exception, self.handle_generic_error)
 
     def handle_bad_request(self, e):
@@ -35,6 +36,32 @@ class ErrorHandler:
             data=None,
             status_code=400
         )
+
+    def handle_too_many_requests(self, e):
+        """RS15: 429 no envelope padrão, com Retry-After e mensagem que não revela se o e-mail existe."""
+        from flask import request
+        from config.extensions import limiter
+        from utils.eventos_seguranca import registrar_evento_seguranca
+
+        limite = getattr(e, 'limit', None)
+        # Só log (sem gravar no banco): um ataque de volume não pode encher a auditoria.
+        registrar_evento_seguranca(
+            'security.rate_limited', persistir=False,
+            usuario_id=getattr(getattr(request, 'current_db_user', None), 'id', None),
+            limite=str(limite.limit) if limite is not None else None,
+        )
+        response, status = standard_response(
+            message="Muitas requisições. Aguarde um pouco e tente novamente.",
+            data=None,
+            status_code=429
+        )
+        retry_after = None
+        janela = limiter.current_limit
+        if janela is not None:
+            import time
+            retry_after = max(1, int(janela.reset_at - time.time()))
+        response.headers['Retry-After'] = str(retry_after or 60)
+        return response, status
 
     def handle_payload_too_large(self, e):
         return standard_response(

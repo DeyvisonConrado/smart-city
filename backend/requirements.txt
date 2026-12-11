@@ -20,3 +20,6 @@ SQLAlchemy==2.0.50
 typing_extensions==4.15.0
 Werkzeug==3.1.8
 flask-swagger-ui
+Flask-Limiter==4.1.1
+limits==5.8.0
+redis==8.2.0
