@@ -105,3 +105,15 @@ consulta do próprio cidadão.
 - `RATELIMIT_ENABLED=0` desliga o limitador (usado só nos testes, que fazem centenas de
   logins); o padrão é ligado. `test_seguranca.py` liga o limitador explicitamente.
 - `/health` e `/health/ready` ficam fora do limite.
+
+### D17. Front web (Fase 6)
+
+- 401 fora do login: limpa `localStorage` e o estado, e volta ao `/login` (decisão 6, sem refresh).
+- 429 mostra quanto esperar a partir do `Retry-After`; 503 mostra "serviço indisponível".
+- **Token em `localStorage`: não migrado agora (risco residual aceito).** Um XSS poderia ler o
+  token. Mitigações: CSP, ausência de `dangerouslySetInnerHTML` (o CI falha se alguém usar) e
+  token de 30 min. Migração futura: cookie `HttpOnly; Secure; SameSite=Strict` emitido pela API.
+- A tela de demandas só oferece as transições de status válidas (D12) e o cidadão tem botão
+  "Excluir" com confirmação explícita (`window.confirm`) nas próprias demandas pendentes.
+- CSP em modo de bloqueio, validada com `next build` + `next start` e Edge headless (login,
+  cadastro, demandas, dashboard): nenhuma violação depois de liberar o Google Fonts.

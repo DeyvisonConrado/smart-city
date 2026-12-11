@@ -15,6 +15,7 @@ import {
 import { MdError } from 'react-icons/md';
 import { api } from '@/services/api';
 import { useAuthStore } from '@/store/authStore';
+import { mensagemDeErro } from '@/services/apiClient';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -46,8 +47,7 @@ export default function Login() {
         setError('Email ou senha inválidos');
       }
     } catch (err) {
-      const error = err as { response?: { data?: { message?: string } } };
-      setError(error.response?.data?.message || 'Erro ao fazer login');
+      setError(mensagemDeErro(err, 'Erro ao fazer login'));
     } finally {
       setIsLoading(false);
     }

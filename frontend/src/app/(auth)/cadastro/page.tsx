@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/services/api';
+import { mensagemDeErro } from '@/services/apiClient';
 
 export default function Cadastro() {
 
@@ -40,14 +41,19 @@ export default function Cadastro() {
       return;
     }
 
+    // Mesma regra da API (Unidade 1, seção 3 / RS17).
+    if (senha.length < 8 || !/[A-Z]/.test(senha) || !/[a-z]/.test(senha) || !/\d/.test(senha) || !/[^A-Za-z0-9]/.test(senha)) {
+      setErro('A senha deve ter ao menos 8 caracteres, com letra maiúscula, letra minúscula, número e caractere especial.');
+      return;
+    }
+
     try {
       setLoading(true);
       const username = `${nome} ${sobrenome}`.trim();
       await api.auth.register(username, email, senha);
       router.push('/login');
     } catch (err) {
-      const error = err as { response?: { data?: { message?: string } } };
-      setErro(error.response?.data?.message || 'Erro ao cadastrar. Tente novamente.');
+      setErro(mensagemDeErro(err, 'Erro ao cadastrar. Tente novamente.'));
     } finally {
       setLoading(false);
     }
