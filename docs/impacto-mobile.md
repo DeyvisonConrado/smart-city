@@ -8,3 +8,7 @@ Esta lista registra tudo o que um cliente pode perceber de diferente.
 |---|---|---|---|---|
 | 1 | RS18 | Token de acesso passa de 1 h para **30 min** (`ACCESS_TOKEN_MINUTES`). O refresh continua com 7 dias. | Baixo: o app já renova sozinho no 401 (`src/api/client.ts`). Haverá o dobro de chamadas a `/auth/refresh`. | Nenhuma |
 | 2 | RS18 | A assinatura dos JWT passa a usar `JWT_SECRET` em vez de `SECRET_KEY`. | **Todos os usuários são deslogados uma vez** no deploy (os tokens antigos deixam de ser válidos). O app recebe 401 no refresh e volta ao login. | Nenhuma (comportamento já tratado) |
+| 3 | RS17 | `PATCH /auth/update` com campo diferente de `username`/`password` (ex.: `role`, `email`, `id`) passa a responder **400** (antes: 403 só para `role`; os outros eram ignorados com 200). | Baixo: o app só envia `username` e `password`. | Conferir que a tela de perfil não envia `email` |
+| 4 | RS17 | Senha nova (cadastro e troca) exige **8+ caracteres com maiúscula, minúscula, número e especial**. O login aceita as senhas antigas. | Médio: cadastro com senha fraca recebe 400 com `data.errors.password`. | Mostrar a regra na tela de cadastro e na troca de senha |
+| 5 | RS17 | `POST /auth/register` não aceita mais escolher `role` (o campo é descartado, como antes, e a tentativa é registrada). | Nenhum | Nenhuma |
+| 6 | RS17 | Corpo JSON acima de **64 KB** responde 413 no envelope padrão. A foto continua com 8 MB. | Nenhum (as demandas têm no máximo ~1,2 KB de texto) | Nenhuma |

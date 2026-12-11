@@ -1,5 +1,9 @@
+import logging
+
 from utils.responses import standard_response
 from werkzeug.exceptions import HTTPException
+
+logger = logging.getLogger(__name__)
 
 class ErrorHandler:
     """
@@ -21,15 +25,22 @@ class ErrorHandler:
         app.register_error_handler(403, self.handle_forbidden)
         app.register_error_handler(404, self.handle_not_found)
         app.register_error_handler(405, self.handle_method_not_allowed)
+        app.register_error_handler(413, self.handle_payload_too_large)
         app.register_error_handler(Exception, self.handle_generic_error)
 
     def handle_bad_request(self, e):
-        # Em erros 400, tentamos capturar detalhes extras (como erros de validação de bibliotecas)
-        details = getattr(e, 'data', None)
+        # Mensagem genérica: a descrição do Werkzeug pode trazer detalhes do parser (RS17).
         return standard_response(
-            message=str(e.description) if hasattr(e, 'description') else "Requisição inválida (Bad Request).",
-            data=details,
+            message="Requisição inválida (Bad Request).",
+            data=None,
             status_code=400
+        )
+
+    def handle_payload_too_large(self, e):
+        return standard_response(
+            message="Requisição muito grande.",
+            data=None,
+            status_code=413
         )
 
     def handle_unauthorized(self, e):
@@ -68,9 +79,9 @@ class ErrorHandler:
         if isinstance(e, HTTPException):
             return standard_response(message=str(e.description), status_code=e.code)
         
-        # Log do erro original (em produção seria ideal usar um logger)
-        print(f"Erro inesperado: {str(e)}")
-        
+        # O detalhe (stack trace) vai só para o log; o cliente recebe mensagem genérica.
+        logger.exception("Erro inesperado")
+
         return standard_response(
             message="Ocorreu um erro interno no servidor.",
             status_code=500

@@ -3,7 +3,7 @@ import logging
 import sys
 import time
 from datetime import datetime
-from flask import Flask, g, request
+from flask import Flask, abort, g, request
 from flask_cors import CORS
 
 # Garante encoding UTF-8 no stdout (resolve acentuação no Windows)
@@ -73,10 +73,12 @@ def create_app():
     # Custo do bcrypt: 12 em produção; os testes usam um valor menor para rodar rápido.
     app.config['BCRYPT_LOG_ROUNDS'] = int(os.getenv('BCRYPT_LOG_ROUNDS', 12))
 
-    # Fotos das demandas: pasta local (fora do git) e limite de 8 MB por requisição.
+    # Fotos das demandas: pasta local (fora do git) e limite de 8 MB só no upload da foto.
     default_upload_folder = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'uploads', 'demandas'))
-    app.config['UPLOAD_FOLDER'] = os.getenv('UPLOAD_FOLDER', default_upload_folder)
+    app.config['UPLOAD_FOLDER'] = os.getenv('UPLOAD_FOLDER') or default_upload_folder
     app.config['MAX_CONTENT_LENGTH'] = int(os.getenv('MAX_UPLOAD_BYTES', 8 * 1024 * 1024))
+    # RS17: demais requisições (JSON) aceitam no máximo 64 KB.
+    app.config['MAX_JSON_BYTES'] = 64 * 1024
 
     db.init_app(app)
     bcrypt.init_app(app)
@@ -94,6 +96,18 @@ def create_app():
     @app.before_request
     def before_request_log():
         g.start_time = time.time()
+
+    @app.before_request
+    def limitar_tamanho_do_corpo():
+        # RS17: 8 MB só em PUT /api/demandas/<id>/foto; 64 KB no resto. O limite por
+        # requisição também vale para corpos sem Content-Length (chunked).
+        if request.endpoint == 'demandas.enviar_foto':
+            return None
+        limite = app.config['MAX_JSON_BYTES']
+        request.max_content_length = limite
+        if request.content_length is not None and request.content_length > limite:
+            abort(413)
+        return None
 
     @app.after_request
     def after_request_log(response):

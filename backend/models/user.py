@@ -21,7 +21,11 @@ class User(db.Model):
         self.role = role
 
     def check_password(self, password):
-        return bcrypt.check_password_hash(self.password_hash, password)
+        try:
+            return bcrypt.check_password_hash(self.password_hash, password)
+        except ValueError:
+            # bcrypt recusa senhas acima de 72 bytes: tratar como senha incorreta.
+            return False
 
     def to_dict(self):
         return {
@@ -55,15 +59,19 @@ class User(db.Model):
         except Exception as e:
             return False
 
+    # RS17: lista fixa do que o próprio usuário pode mudar. Papel, e-mail, id e hash ficam de fora.
+    CAMPOS_ATUALIZAVEIS = ('username', 'password')
+
     def update(self, data: dict):
         """
-        Atualiza os campos do usuário a partir de um dicionário.
-        Faz o hash automático se o campo 'password' for fornecido.
+        Atualiza nome e/ou senha (hash automático da senha). Outros campos são ignorados.
         """
         for key, value in data.items():
+            if key not in self.CAMPOS_ATUALIZAVEIS:
+                continue
             if key == 'password':
                 self.password_hash = bcrypt.generate_password_hash(value).decode('utf-8')
-            elif hasattr(self, key) and key != 'id':
+            else:
                 setattr(self, key, value)
         
         try:

@@ -1,8 +1,10 @@
 """Comandos de linha de comando da API (flask --app config.config:create_app <comando>)."""
 import click
+from marshmallow import ValidationError
 
 from config.extensions import db
 from models.user import User
+from schemas.user_schema import MENSAGEM_SENHA, validar_senha_forte
 
 PAPEIS_VALIDOS = ('cidadao', 'gestor')
 
@@ -24,8 +26,12 @@ def create_gestor(email, nome, senha):
         click.echo(f'Conta {email} promovida a gestor.')
         return
 
-    if not nome or not senha or len(senha) < 6:
-        raise click.UsageError('Para criar uma conta nova informe --nome e --senha (mínimo 6 caracteres).')
+    if not nome or not senha:
+        raise click.UsageError('Para criar uma conta nova informe --nome e --senha.')
+    try:
+        validar_senha_forte(senha)
+    except ValidationError:
+        raise click.UsageError(MENSAGEM_SENHA)
 
     db.session.add(User(username=nome, email=email, password=senha, role='gestor'))
     db.session.commit()

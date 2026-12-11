@@ -1,19 +1,25 @@
 from flask import request
 from services.auth_service import AuthService
 from models.user import User
-from schemas.user_schema import UserRegistrationSchema, UserResponseSchema, UserLoginSchema, UserProfileUpdateSchema
+import logging
+
+from schemas.user_schema import UserRegistrationSchema, UserResponseSchema, UserLoginSchema, UserUpdateSchema
 from marshmallow import ValidationError
 from utils.responses import standard_response
 from utils.get_token import get_token_by_header
 from services.notificacoes_service import token_valido
+from utils.eventos_seguranca import registrar_evento_seguranca
 
 from config.extensions import db
+
+logger = logging.getLogger(__name__)
+
 
 class AuthController:
     registration_schema = UserRegistrationSchema()
     login_schema = UserLoginSchema()
     user_response_schema = UserResponseSchema()
-    profile_update_schema = UserProfileUpdateSchema()
+    profile_update_schema = UserUpdateSchema()
     # E-mail fica de fora: ele identifica o usuário dentro dos tokens JWT já emitidos.
     CAMPOS_EDITAVEIS_PERFIL = ('username', 'password')
 
@@ -22,6 +28,12 @@ class AuthController:
         json_data = request.get_json()
         if not json_data:
             return standard_response(message="Nenhum dado fornecido", status_code=400)
+
+        # O cadastro público nunca escolhe perfil. Pedir outro perfil é registrado (RS17).
+        if isinstance(json_data, dict) and json_data.get('role') not in (None, 'cidadao'):
+            registrar_evento_seguranca(
+                'security.privilege_escalation_attempt', campos=['role'], origem='auth.register'
+            )
 
         try:
             # Validação via Marshmallow
@@ -94,7 +106,7 @@ class AuthController:
                 status_code=401
             )
         except Exception as e:
-            print(f"[LOGIN ERROR] {type(e).__name__}: {e}", flush=True)
+            logger.exception('Erro inesperado no login')
             return standard_response(
                 message="Erro interno ao fazer login",
                 status_code=500
@@ -124,20 +136,33 @@ class AuthController:
         if not json_data:
             return standard_response(message="Nenhum dado fornecido", status_code=400)
 
-        # O próprio usuário nunca altera o perfil (role): isso permitiria a um cidadão
-        # se promover a gestor. Gestores são habilitados pelo comando `create-gestor`.
-        if 'role' in json_data:
-            return standard_response(message="O perfil de acesso não pode ser alterado por esta rota.", status_code=403)
+        if not isinstance(json_data, dict):
+            return standard_response(message="Nenhum dado fornecido", status_code=400)
 
-        dados = {campo: json_data[campo] for campo in cls.CAMPOS_EDITAVEIS_PERFIL if campo in json_data}
-        if not dados:
+        # RS17: só username e password. Qualquer outro campo (role, id, email, password_hash,
+        # created_at...) é recusado com 400 e registrado como tentativa de escalada.
+        # Gestores são habilitados pelo comando `create-gestor` ou pela rota administrativa.
+        nao_permitidos = sorted(set(json_data) - set(cls.CAMPOS_EDITAVEIS_PERFIL))
+        if nao_permitidos:
+            registrar_evento_seguranca(
+                'security.privilege_escalation_attempt',
+                usuario_id=user.id,
+                campos=nao_permitidos,  # só os nomes, nunca os valores
+                origem='auth.update',
+            )
+            return standard_response(
+                data={"errors": {campo: ["Campo não pode ser alterado por esta rota."] for campo in nao_permitidos}},
+                message="Erro de validação",
+                status_code=400
+            )
+        if not json_data:
             return standard_response(
                 data={"errors": {"_schema": ["Envie ao menos um campo editável: username ou password."]}},
                 message="Erro de validação",
                 status_code=400
             )
         try:
-            dados = cls.profile_update_schema.load(dados)
+            dados = cls.profile_update_schema.load(json_data)
         except ValidationError as err:
             return standard_response(data={"errors": err.messages}, message="Erro de validação", status_code=400)
 

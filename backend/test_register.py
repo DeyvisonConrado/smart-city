@@ -25,7 +25,7 @@ class RegisterTestCase(unittest.TestCase):
         payload = {
             "username": "testuser",
             "email": "test@example.com",
-            "password": "password123",
+            "password": "Password@123",
             "role": "cidadao"
         }
         response = self.client.post('/auth/register', 
@@ -34,7 +34,7 @@ class RegisterTestCase(unittest.TestCase):
         
         data = json.loads(response.data)
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(data['data']['username'], 'testuser')
+        self.assertEqual(data['data']['name'], 'testuser')  # contrato: o nome sai em `name`
         self.assertEqual(data['data']['email'], 'test@example.com')
         self.assertEqual(data['message'], 'Usuário registrado com sucesso')
 
@@ -46,7 +46,7 @@ class RegisterTestCase(unittest.TestCase):
         payload = {
             "username": "user2",
             "email": "test@example.com",
-            "password": "password123"
+            "password": "Password@123"
         }
         response = self.client.post('/auth/register', 
                                     data=json.dumps(payload),
@@ -65,7 +65,7 @@ class RegisterTestCase(unittest.TestCase):
         payload = {
             "username": "testuser",
             "email": "test2@example.com",
-            "password": "password123"
+            "password": "Password@123"
         }
         response = self.client.post('/auth/register', 
                                     data=json.dumps(payload),
@@ -73,7 +73,7 @@ class RegisterTestCase(unittest.TestCase):
         
         data = json.loads(response.data)
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(data['data']['username'], 'testuser')
+        self.assertEqual(data['data']['name'], 'testuser')  # contrato: o nome sai em `name`
         self.assertEqual(data['data']['email'], 'test2@example.com')
 
 if __name__ == '__main__':
