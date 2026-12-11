@@ -38,7 +38,7 @@ class AcompanhamentoTestCase(unittest.TestCase):
 
         db.session.add(User(username='ana', email='ana@example.com', password='123456'))
         db.session.add(User(username='bruno', email='bruno@example.com', password='123456'))
-        db.session.add(User(username='gestora', email='gestora@example.com', password='123456', role='gestor'))
+        db.session.add(apoio_testes.gestor_com_departamento('gestora', 'gestora@example.com', '123456'))
         db.session.commit()
 
         # Nada sai para a Expo durante os testes: capturamos as mensagens montadas.
@@ -173,6 +173,8 @@ class AcompanhamentoTestCase(unittest.TestCase):
         legado = Demanda(titulo='Demanda antiga concluída', descricao='Registrada antes das métricas.', categoria='infraestrutura',
                          localizacao='Rua Velha', prioridade='baixa', status='concluido', usuario_id=1,
                          created_at=datetime.datetime(2026, 1, 1, 8, 0), updated_at=datetime.datetime(2026, 1, 1, 10, 0))
+        # Fase 8: a migração de inicialização liga a demanda antiga ao departamento pela categoria.
+        legado.departamento_id = User.get_user_by_email("gestora@example.com").departamento_id
         db.session.add(legado)
         db.session.commit()
 

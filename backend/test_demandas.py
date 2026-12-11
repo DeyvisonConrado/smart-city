@@ -41,7 +41,7 @@ class DemandasTestCase(unittest.TestCase):
 
         db.session.add(User(username='ana', email='ana@example.com', password='123456'))
         db.session.add(User(username='bruno', email='bruno@example.com', password='123456'))
-        db.session.add(User(username='gestora', email='gestora@example.com', password='123456', role='gestor'))
+        db.session.add(apoio_testes.gestor_com_departamento('gestora', 'gestora@example.com', '123456'))
         db.session.commit()
 
     def tearDown(self):

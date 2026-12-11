@@ -160,7 +160,7 @@ class InsightsRotaTestCase(unittest.TestCase):
         self.ctx.push()
         db.create_all()
         db.session.add(User(username='ana', email='ana@example.com', password='123456'))
-        db.session.add(User(username='gestora', email='gestora@example.com', password='123456', role='gestor'))
+        db.session.add(apoio_testes.gestor_com_departamento('gestora', 'gestora@example.com', '123456'))
         db.session.commit()
 
         self.recife_patch = mock.patch.object(InsightsService, 'recife', return_value={'indicadores': {'total': 11374}})

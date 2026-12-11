@@ -15,3 +15,25 @@ os.environ.setdefault('BCRYPT_LOG_ROUNDS', '4')
 
 # Rate limit desligado por padrão nos testes (centenas de logins); test_seguranca liga.
 os.environ.setdefault('RATELIMIT_ENABLED', '0')
+
+
+def gestor_com_departamento(username, email, password):
+    """Gestor ligado a um departamento "Geral" que atende todas as categorias.
+
+    Desde a Fase 8 (RS06) o gestor só vê as demandas do próprio departamento; os testes
+    antigos, escritos para um gestor que via tudo, usam este helper.
+    """
+    from config.extensions import db
+    from models.departamento import Departamento
+    from models.user import User
+    from schemas.demandas_schema import CATEGORIAS_VALIDAS
+
+    geral = Departamento.query.filter_by(nome='Geral').first()
+    if geral is None:
+        geral = Departamento(nome='Geral', descricao='Departamento de teste')
+        geral.lista_categorias = CATEGORIAS_VALIDAS
+        db.session.add(geral)
+        db.session.flush()
+    gestor = User(username=username, email=email, password=password, role='gestor')
+    gestor.departamento_id = geral.id
+    return gestor

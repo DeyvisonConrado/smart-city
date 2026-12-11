@@ -228,5 +228,98 @@ class PromocaoTestCase(BaseFase8TestCase):
         self.assertNotEqual(runner.invoke(args=['create-departamento', '--nome', 'X1', '--categorias', 'INVALIDA']).exit_code, 0)
 
 
+
+class EscopoDoGestorTestCase(BaseFase8TestCase):
+    """RS06/RS07: gestor do departamento A não lê nem altera demanda do departamento B."""
+
+    def setUp(self):
+        super().setUp()
+        self.buraco = self._criar('Buraco na rua central')['id']               # Obras
+        self.poste = self._criar('Poste apagado', 'PUBLIC_LIGHTING')['id']     # Iluminação
+        self.lixo = self._criar('Lixo na praça', 'GARBAGE_COLLECTION')['id']   # sem departamento
+
+    def _ids(self, email, query=''):
+        resposta = self.client.get(f'/api/demandas{query}', headers=self._auth(email))
+        self.assertEqual(resposta.status_code, 200)
+        return sorted(d['id'] for d in resposta.get_json()['data']['demandas'])
+
+    def test_listagem_por_departamento(self):
+        self.assertEqual(self._ids('obras@example.com'), [self.buraco])
+        self.assertEqual(self._ids('luz@example.com'), [self.poste])
+        self.assertEqual(self._ids('semdepto@example.com'), [])
+        self.assertEqual(self._ids('admin@example.com'), sorted([self.buraco, self.poste, self.lixo]))
+
+    def test_parametro_do_cliente_nao_amplia_escopo(self):
+        self.assertEqual(self._ids('obras@example.com', f'?departamento_id={self.luz.id}'), [self.buraco])
+
+    def test_gestor_de_outro_departamento_nao_le_nem_altera(self):
+        luz = self._auth('luz@example.com')
+        self.assertEqual(self.client.get(f'/api/demandas/{self.buraco}', headers=luz).status_code, 403)
+        resposta = self.client.patch(f'/api/demandas/{self.buraco}', json={'status': 'IN_PROGRESS'}, headers=luz)
+        self.assertEqual(resposta.status_code, 403)
+        self.assertEqual(db.session.get(Demanda, self.buraco).status, 'aberto')
+        acoes = [r.after['acao'] for r in self._registros('security.forbidden')]
+        self.assertEqual(acoes[-2:], ['demanda.view', 'demanda.edit'])
+
+    def test_gestor_do_departamento_le_e_altera(self):
+        obras = self._auth('obras@example.com')
+        self.assertEqual(self.client.get(f'/api/demandas/{self.buraco}', headers=obras).status_code, 200)
+        resposta = self.client.patch(f'/api/demandas/{self.buraco}', json={'status': 'IN_PROGRESS'}, headers=obras)
+        self.assertEqual(resposta.status_code, 200)
+
+    def test_demanda_sem_departamento_so_para_admin(self):
+        self.assertEqual(self.client.get(f'/api/demandas/{self.lixo}', headers=self._auth('obras@example.com')).status_code, 403)
+        self.assertEqual(self.client.get(f'/api/demandas/{self.lixo}', headers=self._auth('admin@example.com')).status_code, 200)
+
+    def test_metricas_por_departamento_e_auditadas(self):
+        obras = self.client.get('/api/demandas/metricas', headers=self._auth('obras@example.com')).get_json()['data']
+        admin = self.client.get('/api/demandas/metricas', headers=self._auth('admin@example.com')).get_json()['data']
+        vazio = self.client.get('/api/demandas/metricas', headers=self._auth('semdepto@example.com')).get_json()['data']
+        self.assertEqual((obras['total'], admin['total'], vazio['total']), (1, 3, 0))
+        registro = self._registros('dashboard.metricas')[0]
+        self.assertEqual(registro.after, {'departamento_id': self.obras.id, 'papel': 'gestor'})
+
+    def test_listagem_do_gestor_e_filtros_sao_auditados(self):
+        self.client.get('/api/demandas?status=PENDING&meu_grupo=true', headers=self._auth('obras@example.com'))
+        registro = self._registros('demanda.list')[-1]
+        self.assertEqual(registro.actor_email, 'obras@example.com')
+        self.assertEqual(registro.after['filtros'], ['meu_grupo', 'status'])
+
+    def test_meu_grupo_usa_o_grupo_do_gestor_autenticado(self):
+        grupo = Grupo(nome='Equipe Norte', departamento_id=self.obras.id)
+        outro = Grupo(nome='Equipe Sul', departamento_id=self.obras.id)
+        db.session.add_all([grupo, outro])
+        db.session.commit()
+        segundo = self._criar('Calçada quebrada')['id']
+        gestor = User.get_user_by_email('obras@example.com')
+        gestor.grupo_id = grupo.id
+        db.session.commit()
+        obras = self._auth('obras@example.com')
+        self.assertEqual(self.client.patch(f'/api/demandas/{self.buraco}', json={'grupo_id': grupo.id}, headers=obras).status_code, 200)
+        self.assertEqual(self.client.patch(f'/api/demandas/{segundo}', json={'grupo_id': outro.id}, headers=obras).status_code, 200)
+
+        self.assertEqual(self._ids('obras@example.com', '?meu_grupo=true'), [self.buraco])
+        # O id de grupo enviado pelo cliente é ignorado: vale o do usuário.
+        self.assertEqual(self._ids('obras@example.com', f'?meu_grupo=true&grupo_id={outro.id}'), [self.buraco])
+        # Gestor sem grupo: "Meu Grupo" vazio.
+        self.assertEqual(self._ids('obras2@example.com', '?meu_grupo=true'), [])
+
+    def test_atribuir_grupo_de_outro_departamento_falha(self):
+        grupo_luz = Grupo(nome='Equipe Luz', departamento_id=self.luz.id)
+        inativo = Grupo(nome='Equipe Antiga', departamento_id=self.obras.id, ativo=False)
+        db.session.add_all([grupo_luz, inativo])
+        db.session.commit()
+        obras = self._auth('obras@example.com')
+        for grupo_id in (grupo_luz.id, inativo.id, 999):
+            resposta = self.client.patch(f'/api/demandas/{self.buraco}', json={'grupo_id': grupo_id}, headers=obras)
+            self.assertEqual(resposta.status_code, 422, grupo_id)
+
+    def test_cidadao_nao_atribui_grupo(self):
+        grupo = Grupo(nome='Equipe Norte', departamento_id=self.obras.id)
+        db.session.add(grupo)
+        db.session.commit()
+        resposta = self.client.patch(f'/api/demandas/{self.buraco}', json={'grupo_id': grupo.id}, headers=self._auth('ana@example.com'))
+        self.assertEqual(resposta.status_code, 403)
+
 if __name__ == '__main__':
     unittest.main()

@@ -41,7 +41,7 @@ class LgpdTestCase(unittest.TestCase):
         db.create_all()
         db.session.add(User(username='ana', email='ana@example.com', password=SENHA))
         db.session.add(User(username='bruno', email='bruno@example.com', password=SENHA))
-        db.session.add(User(username='gestora', email='gestora@example.com', password=SENHA, role='gestor'))
+        db.session.add(apoio_testes.gestor_com_departamento('gestora', 'gestora@example.com', SENHA))
         db.session.commit()
 
     def tearDown(self):

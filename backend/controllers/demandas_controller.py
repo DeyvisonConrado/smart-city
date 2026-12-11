@@ -113,7 +113,7 @@ class DemandaController:
     @staticmethod
     def metricas():
         """Painel do gestor (a rota já exige perfil gestor via required_role)."""
-        return standard_response(data=DemandaService.metricas(), status_code=200)
+        return standard_response(data=DemandaService.metricas(request.current_db_user), status_code=200)
 
     @staticmethod
     def enviar_foto(demanda_id: int):

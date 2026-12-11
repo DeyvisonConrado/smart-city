@@ -85,6 +85,8 @@ class DemandaUpdateSchema(Schema):
     status      = fields.String(validate=validate.OneOf(STATUS_VALIDOS))
     prioridade  = fields.String(validate=validate.OneOf(PRIORIDADES_VALIDAS))
     regiao      = fields.String(allow_none=True, validate=validate.OneOf(REGIOES_VALIDAS))
+    # Fase 8 (RS11): grupo do departamento que atende a demanda (só gestão altera).
+    grupo_id    = fields.Integer(allow_none=True, strict=True, validate=validate.Range(min=1))
 
 
 class DemandaQuerySchema(Schema):
@@ -99,6 +101,8 @@ class DemandaQuerySchema(Schema):
     q          = fields.String(validate=validate.Length(max=100))
     page       = fields.Integer(load_default=1,  validate=validate.Range(min=1))
     per_page   = fields.Integer(load_default=10, validate=validate.Range(min=1, max=100))
+    # Fase 8: "Meu Grupo" usa o grupo do gestor autenticado (nunca um id vindo do cliente).
+    meu_grupo  = fields.Boolean(load_default=False)
 
 class DemandaResponseSchema(Schema):
     id = fields.Int()

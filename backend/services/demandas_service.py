@@ -37,9 +37,27 @@ def _is_pendente(demanda: Demanda) -> bool:
 
 # Tabela 6.2: papéis que gerenciam demandas (não criam nem editam o conteúdo).
 PAPEIS_GESTAO = ('gestor', 'admin')
-# O que a gestão pode alterar numa demanda.
-CAMPOS_GESTAO = ('status', 'prioridade')
-CAMPOS_EDITAVEIS = ('titulo', 'descricao', 'categoria', 'localizacao', 'status', 'prioridade', 'regiao')
+# O que a gestão pode alterar numa demanda (grupo_id: Fase 8, RS11).
+CAMPOS_GESTAO = ('status', 'prioridade', 'grupo_id')
+CAMPOS_EDITAVEIS = ('titulo', 'descricao', 'categoria', 'localizacao', 'status', 'prioridade', 'regiao', 'grupo_id')
+
+
+def _gere(user: User, demanda: Demanda) -> bool:
+    """RS06: admin gere todas; gestor só as do próprio departamento (sem departamento, nenhuma)."""
+    if user.role == 'admin':
+        return True
+    return user.role == 'gestor' and user.departamento_id is not None and demanda.departamento_id == user.departamento_id
+
+
+def _escopo(query, user: User):
+    """Filtro sempre pelo usuário autenticado (nunca por parâmetro do cliente)."""
+    if user.role == 'admin':
+        return query
+    if user.role == 'gestor':
+        if user.departamento_id is None:
+            return query.filter(db.false())
+        return query.filter(Demanda.departamento_id == user.departamento_id)
+    return query.filter(Demanda.usuario_id == user.id)
 
 
 def _garantir_pode_editar(demanda: Demanda, user: User, acao: str = 'demanda.edit') -> None:
@@ -149,9 +167,11 @@ class DemandaService:
 
         query = Demanda.ativas()
 
-        # Escopo por papel: Cidadãos só veem o que criaram
-        if user.role != 'gestor':
-            query = query.filter_by(usuario_id=user.id)
+        # Escopo por papel (RS04, RS06): cidadão vê o que criou; gestor, o seu departamento.
+        query = _escopo(query, user)
+        if params.get('meu_grupo') and user.role in PAPEIS_GESTAO:
+            # "Meu Grupo": grupo real do gestor autenticado; sem grupo, nenhuma demanda.
+            query = query.filter(Demanda.grupo_id == user.grupo_id) if user.grupo_id else query.filter(db.false())
 
         # Filtros opcionais
         # status/categoria: o banco guarda valores legados ('aberto', 'infraestrutura'...) e novos;
@@ -173,7 +193,7 @@ class DemandaService:
         query = query.order_by(Demanda.created_at.desc())
 
         paginacao = query.paginate(page=params['page'], per_page=params['per_page'], error_out=False)
-        filtros = sorted(campo for campo in params if campo not in ('page', 'per_page'))
+        filtros = sorted(campo for campo in params if campo not in ('page', 'per_page') and params[campo] is not False)
         _registrar_acesso('demanda.list', user, filtros=filtros, pagina=params['page'], total=paginacao.total)
         return paginacao
 
@@ -187,7 +207,10 @@ class DemandaService:
 
         user = _get_user_by_email(email)
 
-        if user.role != 'gestor' and demanda.usuario_id != user.id:
+        if user.role in PAPEIS_GESTAO:
+            if not _gere(user, demanda):
+                _negar(user, demanda, 'demanda.view')
+        elif demanda.usuario_id != user.id:
             _negar(user, demanda, 'demanda.view')
 
         _registrar_acesso('demanda.view', user, demanda)
@@ -206,6 +229,9 @@ class DemandaService:
         user = _get_user_by_email(email)
 
         if user.role in PAPEIS_GESTAO:
+            # RS06: gestor só mexe em demanda do próprio departamento.
+            if not _gere(user, demanda):
+                _negar(user, demanda, 'demanda.edit')
             # Tabela 6.2: gestão só muda status e prioridade, nunca o conteúdo do cidadão.
             conteudo = sorted(c for c in CAMPOS_EDITAVEIS if c in data and c not in CAMPOS_GESTAO)
             if conteudo:
@@ -215,6 +241,8 @@ class DemandaService:
             _garantir_pode_editar(demanda, user)
             if 'status' in data:
                 raise PermissionError('Apenas gestores podem alterar o status de uma demanda.')
+            if 'grupo_id' in data:
+                raise PermissionError('Apenas gestores podem atribuir a demanda a um grupo.')
 
         schema = DemandaUpdateSchema()
         erros = schema.validate(data)
@@ -222,6 +250,13 @@ class DemandaService:
             raise ValueError(erros)
 
         dados = schema.load(data)
+
+        # RS11: grupo existente, ativo e do mesmo departamento da demanda.
+        if dados.get('grupo_id') is not None:
+            from models.departamento import Grupo
+            grupo = db.session.get(Grupo, dados['grupo_id'])
+            if not grupo or not grupo.ativo or grupo.departamento_id != demanda.departamento_id:
+                raise ValueError({'grupo_id': ['Informe um grupo ativo do departamento da demanda.']})
 
         # Unicidade do título excluindo o próprio registro
         if 'titulo' in dados:
@@ -249,7 +284,7 @@ class DemandaService:
         if 'categoria' in antes:
             antes['categoria'] = CATEGORIA_POR_VALOR_ARMAZENADO.get(demanda.categoria, 'OTHER')
 
-        for campo in ['titulo', 'descricao', 'categoria', 'localizacao', 'status', 'prioridade', 'regiao']:
+        for campo in CAMPOS_EDITAVEIS:
             if campo in dados:
                 setattr(demanda, campo, dados[campo])
 
@@ -319,11 +354,13 @@ class DemandaService:
         return demanda
 
     @staticmethod
-    def metricas() -> dict:
+    def metricas(user: User) -> dict:
         """
-        Indicadores operacionais do painel do gestor (todas as demandas da cidade):
-        total, distribuição por status/categoria/região e tempo médio de atendimento.
+        Indicadores do painel (RS06): do departamento do gestor (admin: da cidade toda).
+        Total, distribuição por status/categoria/região e tempo médio de atendimento.
         """
+        AuditService.registrar('dashboard.metricas', 'demanda', None, actor=user,
+                               after={'departamento_id': user.departamento_id, 'papel': user.role})
         por_status = {status: 0 for status in STATUS_VALIDOS}
         por_categoria = {categoria: 0 for categoria in CATEGORIAS_VALIDAS}
         por_regiao = {regiao: 0 for regiao in REGIOES_VALIDAS}
@@ -332,7 +369,7 @@ class DemandaService:
         # Agrupado no banco pelo valor armazenado; legados ('aberto', 'infraestrutura'...)
         # são somados ao valor equivalente da API.
         linhas = (
-            db.session.query(Demanda.status, Demanda.categoria, Demanda.regiao, db.func.count(Demanda.id))
+            _escopo(db.session.query(Demanda.status, Demanda.categoria, Demanda.regiao, db.func.count(Demanda.id)), user)
             .filter(Demanda.deleted_at.is_(None))
             .group_by(Demanda.status, Demanda.categoria, Demanda.regiao)
             .all()
@@ -352,7 +389,7 @@ class DemandaService:
             for armazenado in valores_armazenados(STATUS_POR_VALOR_ARMAZENADO, status)
         ]
         atendidas = (
-            db.session.query(Demanda.created_at, db.func.coalesce(Demanda.resolvido_em, Demanda.updated_at))
+            _escopo(db.session.query(Demanda.created_at, db.func.coalesce(Demanda.resolvido_em, Demanda.updated_at)), user)
             .filter(Demanda.status.in_(finalizados), Demanda.deleted_at.is_(None))
             .all()
         )
