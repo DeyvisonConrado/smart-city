@@ -335,5 +335,74 @@ class LimpezaDeTokensTestCase(BaseSegurancaTestCase):
         self.assertEqual(limpar_tokens_antigos(), 1)
         self.assertEqual([t.token_id for t in TokenUsedList.query.all()], ['recente'])
 
+
+class ObservabilidadeTestCase(BaseSegurancaTestCase):
+    """RS20: logs JSON sem dados sensíveis, X-Request-ID e Sentry opcional."""
+
+    def test_request_id_gerado_e_devolvido(self):
+        resposta = self.client.get('/health')
+        self.assertRegex(resposta.headers['X-Request-ID'], r'^[0-9a-f]{32}$')
+
+    def test_request_id_do_proxy_aceito_se_valido(self):
+        valido = self.client.get('/health', headers={'X-Request-ID': 'render-abc-12345678'})
+        self.assertEqual(valido.headers['X-Request-ID'], 'render-abc-12345678')
+        injecao = self.client.get("/health", headers={"X-Request-ID": "x {nivel:ERROR} " + "a" * 80})
+        self.assertRegex(injecao.headers['X-Request-ID'], r'^[0-9a-f]{32}$')
+
+    def test_log_de_requisicao_em_json_sem_senha_nem_token(self):
+        import json
+        import logging
+        from utils.observabilidade import FormatadorJSON
+        with self.assertLogs('requisicao', level='INFO') as logs:
+            resposta = self.client.post('/auth/login', json={'email': 'ana@example.com', 'password': SENHA})
+        token = resposta.get_json()['data']['access_token']
+        with self.app.test_request_context('/auth/login'):
+            linha = FormatadorJSON().format(logs.records[-1])
+        dados = json.loads(linha)
+        for campo in ('horario', 'nivel', 'metodo', 'rota', 'status', 'duracao_ms', 'ip'):
+            self.assertIn(campo, dados)
+        self.assertEqual((dados['metodo'], dados['rota'], dados['status']), ('POST', '/auth/login', 200))
+        self.assertNotIn(SENHA, linha)
+        self.assertNotIn(token, linha)
+        self.assertIsInstance(logging.getLogger().handlers[0].formatter, FormatadorJSON)
+
+    def test_formatador_remove_chaves_sensiveis(self):
+        import json
+        import logging
+        from utils.observabilidade import FormatadorJSON
+        registro = logging.LogRecord('x', logging.WARNING, __file__, 1, 'teste', None, None)
+        registro.event = 'teste'
+        registro.dados = {'password': 'segredo', 'token': 'abc', 'usuario_id': 7}
+        dados = json.loads(FormatadorJSON().format(registro))
+        self.assertEqual(dados['dados'], {'password': '[removido]', 'token': '[removido]', 'usuario_id': 7})
+
+    def test_evento_de_seguranca_tem_campo_event_e_nivel_warning(self):
+        with self.assertLogs('seguranca', level='WARNING') as logs:
+            self.client.get('/api/demandas', headers={'Authorization': 'Bearer invalido'})
+        self.assertEqual(logs.records[-1].levelname, 'WARNING')
+        self.assertEqual(logs.records[-1].event, 'security.invalid_token')
+        self.assertIsNotNone(logs.records[-1].dados['request_id'])
+
+    def test_sentry_so_inicia_com_dsn(self):
+        from unittest import mock
+        from utils import observabilidade
+        os.environ.pop('SENTRY_DSN', None)
+        with mock.patch('sentry_sdk.init') as init:
+            self.assertFalse(observabilidade.iniciar_sentry())
+            init.assert_not_called()
+            os.environ['SENTRY_DSN'] = 'https://chave@exemplo.ingest.sentry.io/1'
+            try:
+                self.assertTrue(observabilidade.iniciar_sentry())
+            finally:
+                os.environ.pop('SENTRY_DSN', None)
+        self.assertFalse(init.call_args.kwargs['send_default_pii'])
+
+    def test_sentry_remove_authorization_cookie_e_corpo(self):
+        from utils.observabilidade import remover_dados_sensiveis_sentry
+        evento = {'request': {'headers': {'Authorization': 'Bearer x', 'Cookie': 'a=b', 'Accept': 'json'},
+                              'cookies': {'a': 'b'}, 'data': {'password': 'x'}}}
+        limpo = remover_dados_sensiveis_sentry(evento, None)
+        self.assertEqual(limpo['request'], {'headers': {'Accept': 'json'}})
+
 if __name__ == '__main__':
     unittest.main()

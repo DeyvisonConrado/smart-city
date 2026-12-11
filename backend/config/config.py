@@ -1,28 +1,17 @@
 # Camada de configuração
 import logging
 import sys
-import time
-from datetime import datetime
-from flask import Flask, abort, g, request
+from flask import Flask, abort, request
 from werkzeug.middleware.proxy_fix import ProxyFix
+
+from utils.observabilidade import configurar_logging, iniciar_sentry, registrar_observabilidade
 
 # Garante encoding UTF-8 no stdout (resolve acentuação no Windows)
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
-# Configura handler explícito para garantir output no processo filho do reloader
-_handler = logging.StreamHandler(sys.stdout)
-_handler.setFormatter(logging.Formatter(
-    fmt="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S"
-))
-_root_logger = logging.getLogger()
-_root_logger.setLevel(logging.INFO)
-if not _root_logger.handlers:
-    _root_logger.addHandler(_handler)
-
-# Suprime o log de acesso padrão do Werkzeug (evita log duplicado)
-logging.getLogger("werkzeug").setLevel(logging.ERROR)
+# RS20: logs em JSON no stdout (o Render coleta), sem print.
+configurar_logging()
 
 from routes.main_routes import main_bp
 from routes.auth_routes import auth_bp
@@ -53,6 +42,8 @@ def _variavel_obrigatoria(nome: str) -> str:
 
 
 def create_app():
+    # RS20: Sentry só com SENTRY_DSN, sem dados pessoais nem Authorization/Cookie.
+    iniciar_sentry()
     app = Flask(__name__, static_folder=os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'static')))
     # permite acentuação:
     app.json.ensure_ascii = False
@@ -100,6 +91,10 @@ def create_app():
     app.config['RATELIMIT_HEADERS_ENABLED'] = True
     app.config['RATELIMIT_ENABLED'] = os.getenv('RATELIMIT_ENABLED', '1') != '0'
 
+    # RS20: X-Request-ID e log JSON de cada requisição. Registrado antes do limitador para
+    # que até o 429 saia com request_id.
+    registrar_observabilidade(app)
+
     db.init_app(app)
     bcrypt.init_app(app)
     limiter.init_app(app)
@@ -109,16 +104,8 @@ def create_app():
     registrar_cabecalhos(app)
     ErrorHandler(app)
 
-    # Garante que o handler está presente no processo filho do reloader
-    logger = logging.getLogger()
-    if not logger.handlers:
-        logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
-    logging.getLogger("werkzeug").setLevel(logging.ERROR)
-
-    @app.before_request
-    def before_request_log():
-        g.start_time = time.time()
+    # Garante o handler JSON também no processo filho do reloader (FLASK_DEBUG=1).
+    configurar_logging()
 
     @app.before_request
     def limitar_tamanho_do_corpo():
@@ -131,13 +118,6 @@ def create_app():
         if request.content_length is not None and request.content_length > limite:
             abort(413)
         return None
-
-    @app.after_request
-    def after_request_log(response):
-        duration_ms = (time.time() - g.start_time) * 1000
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        print(f"{now} [REQUEST] {request.method} {request.path} | {response.status_code} | {duration_ms:.1f}ms | IP: {request.remote_addr}", flush=True)
-        return response
 
     app.register_blueprint(main_bp)
     app.register_blueprint(auth_bp)

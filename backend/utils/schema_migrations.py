@@ -1,4 +1,8 @@
+import logging
+
 from sqlalchemy import inspect, text
+
+logger = logging.getLogger(__name__)
 
 # db.create_all() só cria tabelas que ainda não existem: colunas novas em tabelas já
 # criadas (ex.: bancos SQLite de desenvolvimento) precisam ser adicionadas aqui.
@@ -23,7 +27,7 @@ def apply_pending_columns(db):
                 continue
             columns = {info['name'] for info in inspector.get_columns(table)}
             if column not in columns:
-                print(f"Migrando banco: adicionando coluna {table}.{column}")
+                logger.info('Migrando banco: adicionando coluna %s.%s', table, column)
                 connection.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {definition}'))
 
 
@@ -35,5 +39,5 @@ def backfill_texto_busca(db):
     for demanda in pendentes:
         demanda.texto_busca = normalizar_busca(demanda.titulo, demanda.descricao, demanda.localizacao)
     if pendentes:
-        print(f"Migrando banco: texto de busca preenchido em {len(pendentes)} demanda(s)")
+        logger.info('Migrando banco: texto de busca preenchido em %s demanda(s)', len(pendentes))
         db.session.commit()
