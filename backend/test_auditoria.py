@@ -53,6 +53,19 @@ class BaseAuditoriaTestCase(unittest.TestCase):
         return AuditLog.query.filter_by(action=action).order_by(AuditLog.id).all()
 
 
+class AuditoriaCriacaoTestCase(BaseAuditoriaTestCase):
+    """RS01: criação registra usuário, data/hora e id."""
+
+    def test_criacao_e_auditada(self):
+        demanda_id = self._criar()
+        registro = self._registros('demanda.create')[-1]
+        ana = User.get_user_by_email('ana@example.com')
+        self.assertEqual((registro.actor_id, registro.actor_email), (ana.id, 'ana@example.com'))
+        self.assertEqual(registro.entity_id, str(demanda_id))
+        self.assertIsNotNone(registro.created_at)
+        self.assertEqual(registro.after['categoria'], 'PUBLIC_LIGHTING')
+
+
 class AuditoriaEdicaoTestCase(BaseAuditoriaTestCase):
     """RS03: edição grava só os campos alterados, com valor anterior e novo."""
 

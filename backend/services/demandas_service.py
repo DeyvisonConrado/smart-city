@@ -78,6 +78,11 @@ class DemandaService:
  
         db.session.add(demanda)
         db.session.commit()
+        # RS01: quem criou, quando (created_at do registro) e o id da demanda.
+        AuditService.registrar(
+            'demanda.create', 'demanda', demanda.id, actor=user,
+            after={'categoria': demanda.categoria, 'prioridade': demanda.prioridade, 'status': 'PENDING'},
+        )
         return demanda
  
     @staticmethod
