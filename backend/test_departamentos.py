@@ -163,5 +163,70 @@ class AdminDepartamentosTestCase(BaseFase8TestCase):
         self.assertEqual(resposta.status_code, 403)
 
 
+
+class PromocaoTestCase(BaseFase8TestCase):
+    """RS09: admin promove cidadão a gestor de departamento ativo, com auditoria."""
+
+    def _promover(self, usuario_id, departamento_id, email='admin@example.com'):
+        return self.client.post(f'/api/admin/usuarios/{usuario_id}/promover', json={'departamento_id': departamento_id},
+                                headers=self._auth(email))
+
+    def test_promocao_grava_papel_departamento_e_auditoria(self):
+        ana = User.get_user_by_email('ana@example.com')
+        resposta = self._promover(ana.id, self.obras.id)
+        self.assertEqual(resposta.status_code, 200, resposta.get_json())
+        ana = User.get_user_by_email('ana@example.com')
+        self.assertEqual((ana.role, ana.departamento_id), ('gestor', self.obras.id))
+        registro = self._registros('admin.promover_gestor')[-1]
+        self.assertEqual((registro.actor_email, registro.entity_id), ('admin@example.com', str(ana.id)))
+        self.assertEqual(registro.after, {'role': 'gestor', 'departamento_id': self.obras.id})
+
+    def test_promocao_para_departamento_inativo_ou_inexistente_falha(self):
+        ana = User.get_user_by_email('ana@example.com')
+        self.luz.ativo = False
+        db.session.commit()
+        self.assertEqual(self._promover(ana.id, self.luz.id).status_code, 422)
+        self.assertEqual(self._promover(ana.id, 999).status_code, 422)
+        self.assertEqual(User.get_user_by_email('ana@example.com').role, 'cidadao')
+
+    def test_so_promove_cidadao(self):
+        gestor = User.get_user_by_email('obras@example.com')
+        self.assertEqual(self._promover(gestor.id, self.luz.id).status_code, 409)
+        self.assertEqual(self._promover(999, self.obras.id).status_code, 404)
+
+    def test_entrada_invalida(self):
+        ana = User.get_user_by_email('ana@example.com')
+        admin = self._auth('admin@example.com')
+        for corpo in ({}, {'departamento_id': 'um'}, {'departamento_id': self.obras.id, 'role': 'admin'}):
+            self.assertEqual(self.client.post(f'/api/admin/usuarios/{ana.id}/promover', json=corpo, headers=admin).status_code, 400, corpo)
+
+    def test_gestor_nao_promove(self):
+        ana = User.get_user_by_email('ana@example.com')
+        self.assertEqual(self._promover(ana.id, self.obras.id, email='obras@example.com').status_code, 403)
+
+    def test_listagem_de_gestores_para_revisao(self):
+        ana = User.get_user_by_email('ana@example.com')
+        self._promover(ana.id, self.luz.id)
+        gestores = self.client.get('/api/admin/gestores', headers=self._auth('admin@example.com')).get_json()['data']['gestores']
+        por_email = {g['email']: g for g in gestores}
+        self.assertEqual(por_email['ana@example.com']['departamento']['nome'], 'Iluminação')
+        self.assertEqual(por_email['ana@example.com']['promovidoPor'], 'admin@example.com')
+        self.assertIsNone(por_email['semdepto@example.com']['departamento'])
+
+    def test_patch_auth_update_continua_sem_mudar_papel(self):
+        resposta = self.client.patch('/auth/update', json={'role': 'gestor'}, headers=self._auth('ana@example.com'))
+        self.assertEqual(resposta.status_code, 400)
+
+    def test_comandos_de_transicao(self):
+        runner = self.app.test_cli_runner()
+        resultado = runner.invoke(args=['create-departamento', '--nome', 'Saneamento', '--categorias', 'SANITATION'])
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        saneamento = Departamento.query.filter_by(nome='Saneamento').one()
+        resultado = runner.invoke(args=['set-departamento', 'semdepto@example.com', str(saneamento.id)])
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        self.assertEqual(User.get_user_by_email('semdepto@example.com').departamento_id, saneamento.id)
+        self.assertNotEqual(runner.invoke(args=['create-departamento', '--nome', 'X1', '--categorias', 'INVALIDA']).exit_code, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

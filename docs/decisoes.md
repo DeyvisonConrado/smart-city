@@ -117,3 +117,28 @@ consulta do próprio cidadão.
   "Excluir" com confirmação explícita (`window.confirm`) nas próprias demandas pendentes.
 - CSP em modo de bloqueio, validada com `next build` + `next start` e Edge headless (login,
   cadastro, demandas, dashboard): nenhuma violação depois de liberar o Google Fonts.
+
+### D18. Promoção a gestor: seção 6.2 × RS17/RS09 (Fase 8)
+
+O documento se contradiz: a tabela 6.2 sugere que o perfil pode ser alterado na edição de
+usuário, enquanto o RS17 proíbe mudar `role` por `PATCH /auth/update` e o RS09 pede promoção
+controlada por administrador. **Vale a rota administrativa:**
+`POST /api/admin/usuarios/<id>/promover` (só admin, só cidadão, só departamento existente e
+ativo, auditada). `PATCH /auth/update` continua recusando `role` com 400.
+
+Transição dos gestores atuais (que não têm departamento e, com o escopo da Fase 8, deixam de
+ver demandas): `flask create-departamento` e `flask set-departamento EMAIL ID` (CLI, sem token,
+auditado). Gestor já existente não passa pela rota de promoção (ela só aceita cidadão).
+
+### D19. Escopo do gestor e do admin (Fase 8)
+
+- Gestor vê e altera só demandas com `departamento_id` igual ao seu; sem departamento, não vê
+  nenhuma. O filtro vem sempre do usuário autenticado, nunca de parâmetro do cliente.
+- Admin vê todas, inclusive as sem departamento, e pode mudar status/prioridade (tabela 6.2
+  vale para ele também: não edita conteúdo, não cria, não exclui).
+- Departamento inativo: deixa de receber demandas novas, mas seus gestores continuam vendo as
+  demandas já ligadas a ele (inativação preserva vínculos).
+- `/api/insights/recife` são dados abertos da cidade (Neon), não demandas do sistema: não há
+  escopo por departamento; liberado para gestor e admin.
+- Grupos: só gestor gerencia, no próprio departamento (o `departamento_id` vem do usuário).
+  Admin não gerencia grupos nesta versão. Um gestor pertence a no máximo um grupo.

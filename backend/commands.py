@@ -82,6 +82,51 @@ def set_role(email, papel):
     click.echo(f'Conta {email} agora é {papel}.')
 
 
+@click.command('create-departamento')
+@click.option('--nome', required=True, help='Nome do departamento.')
+@click.option('--categorias', default='', help='Categorias atendidas, separadas por vírgula (ex.: ROAD_MAINTENANCE,PUBLIC_LIGHTING).')
+@click.option('--descricao', default=None)
+def create_departamento(nome, categorias, descricao):
+    """Transição da Fase 8: cria um departamento sem precisar do token de admin."""
+    from models.departamento import Departamento
+    from schemas.demandas_schema import CATEGORIAS_VALIDAS
+    from services.roteamento_service import preencher_departamentos_pendentes
+    lista = [c.strip() for c in categorias.split(',') if c.strip()]
+    invalidas = [c for c in lista if c not in CATEGORIAS_VALIDAS]
+    if invalidas:
+        raise click.UsageError(f"Categorias inválidas: {', '.join(invalidas)}. Válidas: {', '.join(CATEGORIAS_VALIDAS)}")
+    if Departamento.query.filter_by(nome=nome).first():
+        raise click.UsageError(f'Já existe o departamento {nome}.')
+    departamento = Departamento(nome=nome, descricao=descricao)
+    departamento.lista_categorias = lista
+    db.session.add(departamento)
+    db.session.commit()
+    roteadas = preencher_departamentos_pendentes()
+    click.echo(f'Departamento {nome} criado (id {departamento.id}); {roteadas} demanda(s) roteada(s).')
+
+
+@click.command('set-departamento')
+@click.argument('email')
+@click.argument('departamento_id', type=int)
+def set_departamento(email, departamento_id):
+    """Transição da Fase 8: liga um gestor JÁ EXISTENTE a um departamento ativo."""
+    from models.departamento import Departamento
+    from services.audit_service import AuditService
+    user = User.get_user_by_email(email)
+    if not user or user.role != 'gestor':
+        raise click.UsageError(f'Nenhum gestor com o e-mail {email}.')
+    departamento = db.session.get(Departamento, departamento_id)
+    if not departamento or not departamento.ativo:
+        raise click.UsageError('Informe um departamento existente e ativo.')
+    anterior = user.departamento_id
+    user.departamento_id = departamento.id
+    user.grupo_id = None
+    db.session.commit()
+    AuditService.registrar('admin.vincular_gestor', 'usuario', user.id, actor_id=None, actor_email='cli',
+                           before={'departamento_id': anterior}, after={'departamento_id': departamento.id})
+    click.echo(f'Gestor {email} agora pertence ao departamento {departamento.nome}.')
+
+
 @click.command('purge-deleted')
 @click.option('--days', 'dias', type=click.IntRange(min=1), required=True,
               help='Remove demandas excluídas (soft delete) há mais de N dias, com as fotos.')
@@ -100,3 +145,5 @@ def register_commands(app):
     app.cli.add_command(create_admin)
     app.cli.add_command(set_role)
     app.cli.add_command(purge_deleted)
+    app.cli.add_command(create_departamento)
+    app.cli.add_command(set_departamento)
