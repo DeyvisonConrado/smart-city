@@ -52,7 +52,7 @@ def _post_expo(mensagens: list) -> None:
         method='POST',
     )
     try:
-        with urllib.request.urlopen(requisicao, timeout=10) as resposta:  # nosec B310 (esquema validado acima)
+        with urllib.request.urlopen(requisicao, timeout=10) as resposta:  # nosec B310
             retorno = json.loads(resposta.read().decode('utf-8') or '{}')
         for ticket in retorno.get('data', []) if isinstance(retorno.get('data'), list) else []:
             if ticket.get('status') == 'error':

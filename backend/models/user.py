@@ -12,6 +12,8 @@ class User(db.Model):
     # Expo push token do aparelho logado (ExponentPushToken[...]); limpo no logout.
     push_token = db.Column(db.String(255), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.datetime.utcnow)
+    # RS14/LGPD: quando a conta foi excluída pelo titular (dados pessoais anonimizados).
+    anonimizado_em = db.Column(db.DateTime, nullable=True)
     # cria uma lista de demandas associadas a este usuário.
     demandas = db.relationship('Demanda', backref='autor', lazy=True)
     def __init__(self, username, email, password, role='cidadao'):

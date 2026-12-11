@@ -14,6 +14,7 @@ _PENDING_COLUMNS = [
     ('demandas', 'resolvido_em', 'TIMESTAMP'),
     ('users', 'push_token', 'VARCHAR(255)'),
     ('demandas', 'deleted_at', 'TIMESTAMP'),
+    ('users', 'anonimizado_em', 'TIMESTAMP'),
 ]
 
 

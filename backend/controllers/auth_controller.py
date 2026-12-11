@@ -214,6 +214,40 @@ class AuthController:
             return standard_response(message=str(e), status_code=400)
 
     @classmethod
+    def excluir_conta(cls):
+        """DELETE /auth/me (RS14/LGPD): exige a senha atual e {"confirmar": true}."""
+        from services.lgpd_service import LgpdService
+        user = User.get_user_by_email(request.current_user.get('email'))
+        if not user:
+            return standard_response(message="Usuário não encontrado", status_code=404)
+
+        dados = request.get_json(silent=True) or {}
+        if not isinstance(dados, dict) or dados.get('confirmar') is not True or not isinstance(dados.get('password'), str):
+            return standard_response(
+                data={"errors": {"confirmar": ["Envie a senha atual em `password` e `confirmar: true`."]}},
+                message="Erro de validação",
+                status_code=400
+            )
+        try:
+            LgpdService.excluir_conta(user, dados['password'], request.current_user.get('jti'))
+        except PermissionError:
+            registrar_evento_seguranca('auth.account_delete_denied', usuario_id=user.id, motivo='senha_incorreta')
+            return standard_response(message="Senha incorreta.", status_code=403)
+        return standard_response(
+            message="Conta excluída. Seus dados pessoais foram anonimizados.",
+            status_code=200
+        )
+
+    @classmethod
+    def exportar_dados(cls):
+        """GET /auth/me/export (RS14/LGPD, portabilidade): perfil e demandas do titular."""
+        from services.lgpd_service import LgpdService
+        user = User.get_user_by_email(request.current_user.get('email'))
+        if not user:
+            return standard_response(message="Usuário não encontrado", status_code=404)
+        return standard_response(data=LgpdService.exportar(user), message="Exportação dos seus dados", status_code=200)
+
+    @classmethod
     def registrar_push_token(cls):
         user = User.get_user_by_email(request.current_user.get('email'))
         if not user:

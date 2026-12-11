@@ -93,6 +93,11 @@ class AuthService:
 
         if TokenUsedList.is_listed(payload['jti']):
             raise ValueError("Refresh Token já utilizado.")
+
+        # Conta excluída/anonimizada (LGPD): o e-mail do token não existe mais.
+        user = User.query.filter_by(email=payload.get('email')).first()
+        if not user or user.anonimizado_em is not None:
+            raise ValueError("Refresh token inválido")
         
         # invalidando o refresh token atual ao registrá-lo na tabela TokenUsedList
         TokenUsedList.add(payload['jti'])

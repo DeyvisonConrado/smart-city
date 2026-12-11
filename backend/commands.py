@@ -51,6 +51,20 @@ def set_role(email, papel):
     click.echo(f'Conta {email} agora é {papel}.')
 
 
+@click.command('purge-deleted')
+@click.option('--days', 'dias', type=click.IntRange(min=1), required=True,
+              help='Remove demandas excluídas (soft delete) há mais de N dias, com as fotos.')
+def purge_deleted(dias):
+    """LGPD: exclusão definitiva de demandas em soft delete acima do prazo de retenção.
+
+    Sem execução automática: quem administra decide quando rodar (docs/lgpd.md).
+    """
+    from services.lgpd_service import LgpdService
+    resultado = LgpdService.purgar_excluidas(dias)
+    click.echo(f"{resultado['demandas']} demanda(s) e {resultado['fotos']} foto(s) removida(s) em definitivo.")
+
+
 def register_commands(app):
     app.cli.add_command(create_gestor)
     app.cli.add_command(set_role)
+    app.cli.add_command(purge_deleted)
