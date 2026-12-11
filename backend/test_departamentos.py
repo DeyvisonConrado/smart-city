@@ -95,5 +95,73 @@ class RoteamentoTestCase(BaseFase8TestCase):
         self.assertEqual(preencher_departamentos_pendentes(), 0)
 
 
+
+class AdminDepartamentosTestCase(BaseFase8TestCase):
+    """RS08: só admin gerencia departamentos; entrada validada; inativação lógica com confirmação."""
+
+    def test_cidadao_e_gestor_nao_acessam_rotas_admin(self):
+        for email in ('ana@example.com', 'obras@example.com'):
+            headers = self._auth(email)
+            self.assertEqual(self.client.get('/api/admin/departamentos', headers=headers).status_code, 403)
+            self.assertEqual(self.client.post('/api/admin/departamentos', json={'nome': 'Novo'}, headers=headers).status_code, 403)
+            self.assertEqual(self.client.patch(f'/api/admin/departamentos/{self.obras.id}', json={'nome': 'X'}, headers=headers).status_code, 403)
+        self.assertEqual(self.client.get('/api/admin/departamentos').status_code, 401)
+        self.assertGreaterEqual(len(self._registros('security.forbidden')), 6)
+
+    def test_admin_cria_e_lista_departamento(self):
+        admin = self._auth('admin@example.com')
+        resposta = self.client.post('/api/admin/departamentos', headers=admin,
+                                    json={'nome': '  Limpeza   Urbana ', 'descricao': 'Coleta', 'categorias': ['GARBAGE_COLLECTION']})
+        self.assertEqual(resposta.status_code, 201, resposta.get_json())
+        self.assertEqual(resposta.get_json()['data']['departamento']['nome'], 'Limpeza Urbana')
+        nomes = [d['nome'] for d in self.client.get('/api/admin/departamentos', headers=admin).get_json()['data']['departamentos']]
+        self.assertIn('Limpeza Urbana', nomes)
+        self.assertEqual(self._registros('admin.departamento_create')[-1].actor_email, 'admin@example.com')
+
+    def test_criacao_valida_e_sanitiza(self):
+        admin = self._auth('admin@example.com')
+        casos = [
+            {'nome': 'ab'},
+            {'nome': '<script>alert(1)</script>'},
+            {'nome': 'Válido', 'categorias': ['NAO_EXISTE']},
+            {'nome': 'Válido', 'campo_extra': 1},
+            {'nome': 'x' * 81},
+        ]
+        for corpo in casos:
+            self.assertEqual(self.client.post('/api/admin/departamentos', json=corpo, headers=admin).status_code, 400, corpo)
+        self.assertEqual(self.client.post('/api/admin/departamentos', json={'nome': 'obras'}, headers=admin).status_code, 409)
+
+    def test_inativacao_sem_confirmacao_falha_e_mostra_impacto(self):
+        admin = self._auth('admin@example.com')
+        self._criar('Buraco na rua central')
+        resposta = self.client.patch(f'/api/admin/departamentos/{self.obras.id}', json={'ativo': False}, headers=admin)
+        self.assertEqual(resposta.status_code, 422)
+        self.assertEqual(resposta.get_json()['data']['impacto'], {'gestores': 2, 'grupos': 0, 'demandas': 1})
+        self.assertTrue(db.session.get(Departamento, self.obras.id).ativo)
+
+    def test_inativacao_confirmada_e_logica(self):
+        admin = self._auth('admin@example.com')
+        demanda_id = self._criar('Buraco na rua central')['id']
+        resposta = self.client.patch(f'/api/admin/departamentos/{self.obras.id}', json={'ativo': False, 'confirmar': True}, headers=admin)
+        self.assertEqual(resposta.status_code, 200)
+        self.assertFalse(db.session.get(Departamento, self.obras.id).ativo)
+        self.assertEqual(db.session.get(Demanda, demanda_id).departamento_id, self.obras.id)  # preservado
+        self.assertEqual(User.get_user_by_email('obras@example.com').departamento_id, self.obras.id)
+        self.assertEqual(self._registros('admin.departamento_inativar')[-1].before, {'ativo': True})
+
+    def test_departamento_inexistente_404(self):
+        admin = self._auth('admin@example.com')
+        self.assertEqual(self.client.patch('/api/admin/departamentos/999', json={'nome': 'Outro'}, headers=admin).status_code, 404)
+
+    def test_comando_create_admin(self):
+        resultado = self.app.test_cli_runner().invoke(args=['create-admin', '--email', 'root@prefeitura.gov.br', '--nome', 'Root', '--senha', 'Admin#2026x'])
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        self.assertEqual(User.get_user_by_email('root@prefeitura.gov.br').role, 'admin')
+
+    def test_admin_nao_cria_demanda(self):
+        resposta = self.client.post('/api/demandas', json=demanda('Demanda do admin'), headers=self._auth('admin@example.com'))
+        self.assertEqual(resposta.status_code, 403)
+
+
 if __name__ == '__main__':
     unittest.main()

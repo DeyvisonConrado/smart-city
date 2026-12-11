@@ -17,6 +17,7 @@ from routes.main_routes import main_bp
 from routes.auth_routes import auth_bp
 from routes.demandas_routes import demandas_bp
 from routes.insights_routes import insights_bp
+from routes.admin_routes import admin_bp
 
 # middlewares
 from middlewares.error_handler import ErrorHandler
@@ -123,6 +124,7 @@ def create_app():
     app.register_blueprint(auth_bp)
     app.register_blueprint(demandas_bp)
     app.register_blueprint(insights_bp)
+    app.register_blueprint(admin_bp)
 
     # Comandos administrativos (ex.: flask --app config.config:create_app create-gestor ...)
     from commands import register_commands

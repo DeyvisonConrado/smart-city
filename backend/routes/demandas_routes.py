@@ -14,7 +14,7 @@ demandas_bp = Blueprint('demandas', __name__, url_prefix='/api/demandas')
 demandas_bp.route('', methods=['POST'])(_por_usuario(required_token(DemandaController.criar_demanda)))
 demandas_bp.route('', methods=['GET'])(required_token(DemandaController.listar_demandas))
 # Indicadores do painel do gestor: além do token, exige o perfil gestor (camada de segurança).
-demandas_bp.route('/metricas', methods=['GET'])(required_token(required_role('gestor')(DemandaController.metricas)))
+demandas_bp.route('/metricas', methods=['GET'])(required_token(required_role('gestor', 'admin')(DemandaController.metricas)))
 demandas_bp.route('/<int:demanda_id>', methods=['GET'])(required_token(DemandaController.obter_demanda))
 demandas_bp.route('/<int:demanda_id>', methods=['PATCH'])(required_token(DemandaController.atualizar_demanda))
 demandas_bp.route('/<int:demanda_id>', methods=['DELETE'])(required_token(DemandaController.deletar_demanda))

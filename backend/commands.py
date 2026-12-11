@@ -6,7 +6,8 @@ from config.extensions import db
 from models.user import User
 from schemas.user_schema import MENSAGEM_SENHA, validar_senha_forte
 
-PAPEIS_VALIDOS = ('cidadao', 'gestor')
+# 'admin' (RS08) só é criado por linha de comando, nunca por rota pública.
+PAPEIS_VALIDOS = ('cidadao', 'gestor', 'admin')
 
 
 @click.command('create-gestor')
@@ -38,11 +39,41 @@ def create_gestor(email, nome, senha):
     click.echo(f'Gestor {email} criado.')
 
 
+@click.command('create-admin')
+@click.option('--email', required=True, help='E-mail do administrador.')
+@click.option('--nome', default=None, help='Nome exibido (obrigatório se a conta ainda não existir).')
+@click.option('--senha', default=None, help='Senha (obrigatória se a conta ainda não existir).')
+def create_admin(email, nome, senha):
+    """Cria uma conta de Administrador (RS08), ou promove a admin uma conta existente.
+
+    O admin gerencia departamentos e promove gestores; não edita demandas de cidadãos.
+    """
+    user = User.get_user_by_email(email)
+    if user:
+        user.role = 'admin'
+        user.departamento_id = None
+        user.grupo_id = None
+        db.session.commit()
+        click.echo(f'Conta {email} promovida a admin.')
+        return
+
+    if not nome or not senha:
+        raise click.UsageError('Para criar uma conta nova informe --nome e --senha.')
+    try:
+        validar_senha_forte(senha)
+    except ValidationError:
+        raise click.UsageError(MENSAGEM_SENHA)
+
+    db.session.add(User(username=nome, email=email, password=senha, role='admin'))
+    db.session.commit()
+    click.echo(f'Admin {email} criado.')
+
+
 @click.command('set-role')
 @click.argument('email')
 @click.argument('papel', type=click.Choice(PAPEIS_VALIDOS))
 def set_role(email, papel):
-    """Altera o perfil (cidadao/gestor) de uma conta existente."""
+    """Altera o perfil (cidadao/gestor/admin) de uma conta existente."""
     user = User.get_user_by_email(email)
     if not user:
         raise click.UsageError(f'Nenhuma conta com o e-mail {email}.')
@@ -66,5 +97,6 @@ def purge_deleted(dias):
 
 def register_commands(app):
     app.cli.add_command(create_gestor)
+    app.cli.add_command(create_admin)
     app.cli.add_command(set_role)
     app.cli.add_command(purge_deleted)
