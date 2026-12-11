@@ -142,9 +142,13 @@ def create_app():
 
     # Criar tabelas se não existirem
     import models.audit_log  # noqa: F401  (registra a tabela audit_log no metadata)
+    import models.departamento  # noqa: F401  (departamentos e grupos, Fase 8)
+    from services.roteamento_service import preencher_departamentos_pendentes
     with app.app_context():
         db.create_all()
         apply_pending_columns(db)
         backfill_texto_busca(db)
+        # Fase 8: liga demandas antigas ao departamento da categoria (idempotente).
+        preencher_departamentos_pendentes()
 
     return app

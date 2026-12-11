@@ -20,6 +20,7 @@ from schemas.demandas_schema import (
 )
 from services.audit_service import AuditService, diferencas
 from services.notificacoes_service import notificar_mudanca_status
+from services.roteamento_service import departamento_para_categoria
 from utils.eventos_seguranca import registrar_evento_seguranca
 from utils.uploads import ALLOWED_FORMATS_LABEL, detect_image_extension, delete_image, save_image
 
@@ -118,6 +119,8 @@ class DemandaService:
             regiao=dados.get('regiao'),
             status='aberto',
             usuario_id=user.id,
+            # RS06: roteamento pela categoria (nulo se nenhum departamento ativo atende).
+            departamento_id=departamento_para_categoria(dados['categoria']),
         )
 
         db.session.add(demanda)

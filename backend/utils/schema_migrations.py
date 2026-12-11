@@ -15,6 +15,10 @@ _PENDING_COLUMNS = [
     ('users', 'push_token', 'VARCHAR(255)'),
     ('demandas', 'deleted_at', 'TIMESTAMP'),
     ('users', 'anonimizado_em', 'TIMESTAMP'),
+    ('users', 'departamento_id', 'INTEGER REFERENCES departamentos(id)'),
+    ('users', 'grupo_id', 'INTEGER REFERENCES grupos(id)'),
+    ('demandas', 'departamento_id', 'INTEGER REFERENCES departamentos(id)'),
+    ('demandas', 'grupo_id', 'INTEGER REFERENCES grupos(id)'),
 ]
 
 

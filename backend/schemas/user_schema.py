@@ -68,4 +68,6 @@ class UserResponseSchema(Schema):
     name = fields.Str(attribute='username')
     email = fields.Str()
     role = fields.Str()  # retorna o valor exato do banco, sem transformação
+    departmentId = fields.Int(attribute='departamento_id', allow_none=True)
+    groupId = fields.Int(attribute='grupo_id', allow_none=True)
     createdAt = fields.DateTime(attribute='created_at')

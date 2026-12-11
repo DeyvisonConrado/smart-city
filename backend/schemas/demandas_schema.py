@@ -112,6 +112,9 @@ class DemandaResponseSchema(Schema):
     updatedAt = fields.DateTime(attribute='updated_at')
     photoUrl = fields.Method("get_photo_url")
     region = fields.Str(attribute='regiao', allow_none=True)
+    # Fase 8: campos novos (aditivos, não quebram clientes antigos).
+    departmentId = fields.Int(attribute='departamento_id', allow_none=True)
+    groupId = fields.Int(attribute='grupo_id', allow_none=True)
     resolvedAt = fields.DateTime(attribute='resolvido_em', allow_none=True)
 
     def get_photo_url(self, obj):

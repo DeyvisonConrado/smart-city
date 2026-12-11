@@ -30,6 +30,9 @@ class Demanda(db.Model):
     # Título + descrição + localização normalizados, para a busca ignorar maiúsculas e acentos
     # em qualquer banco (SQLite/PostgreSQL). Mantido pelos eventos no fim deste arquivo.
     texto_busca = db.Column(db.Text, nullable=True)
+    # Fase 8 (RS06): departamento responsável (pela categoria) e grupo que atende.
+    departamento_id = db.Column(db.Integer, db.ForeignKey('departamentos.id'), nullable=True, index=True)
+    grupo_id = db.Column(db.Integer, db.ForeignKey('grupos.id'), nullable=True, index=True)
     # RS02: exclusão lógica. Preenchido = demanda excluída (some de todas as consultas).
     deleted_at = db.Column(db.DateTime, nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.datetime.utcnow)

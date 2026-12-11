@@ -8,7 +8,10 @@ class User(db.Model):
     username = db.Column(db.String(50), nullable=False)
     email = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(128), nullable=False)
-    role = db.Column(db.String(20), nullable=False, default='cidadao') # 'cidadao' ou 'gestor'
+    role = db.Column(db.String(20), nullable=False, default='cidadao')  # 'cidadao', 'gestor' ou 'admin'
+    # Fase 8 (RS06, RS09, RS11): departamento do gestor e grupo em que ele está alocado.
+    departamento_id = db.Column(db.Integer, db.ForeignKey('departamentos.id'), nullable=True, index=True)
+    grupo_id = db.Column(db.Integer, db.ForeignKey('grupos.id'), nullable=True, index=True)
     # Expo push token do aparelho logado (ExponentPushToken[...]); limpo no logout.
     push_token = db.Column(db.String(255), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.datetime.utcnow)
