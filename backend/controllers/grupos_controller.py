@@ -2,9 +2,9 @@
 from flask import request
 from marshmallow import ValidationError
 
-from schemas.admin_schema import GrupoCreateSchema, GrupoUpdateSchema
+from schemas.admin_schema import GrupoCreateSchema, GrupoUpdateSchema, MembroSchema
 from services.admin_service import ConflitoError
-from services.grupos_service import GruposService
+from services.grupos_service import AlocacaoService, GruposService
 from utils.responses import standard_response
 
 
@@ -64,4 +64,24 @@ class GruposController:
         def executar():
             GruposService.excluir(request.current_db_user, grupo_id)
             return standard_response(message='Grupo excluído.', status_code=200)
+        return _tratar(executar)
+
+    @staticmethod
+    def alocar(grupo_id: int):
+        dados = _corpo()
+        if dados is None:
+            return standard_response(message='Nenhum dado fornecido', status_code=400)
+
+        def executar():
+            usuario_id = MembroSchema().load(dados)['usuario_id']
+            alvo = AlocacaoService.alocar(request.current_db_user, grupo_id, usuario_id)
+            return standard_response(data={'membro': {'id': alvo.id, 'nome': alvo.username, 'grupoId': alvo.grupo_id}},
+                                     message='Pessoa alocada no grupo.', status_code=200)
+        return _tratar(executar)
+
+    @staticmethod
+    def desalocar(grupo_id: int, usuario_id: int):
+        def executar():
+            AlocacaoService.desalocar(request.current_db_user, grupo_id, usuario_id)
+            return standard_response(message='Pessoa removida do grupo.', status_code=200)
         return _tratar(executar)

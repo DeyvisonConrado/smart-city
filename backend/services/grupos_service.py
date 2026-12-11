@@ -104,3 +104,44 @@ class GruposService:
         grupo.ativo = False
         db.session.commit()
         AuditService.registrar('grupo.delete', 'grupo', grupo.id, actor=gestor, before={'ativo': True}, after={'ativo': False})
+
+
+class AlocacaoService:
+    """RS11: alocação de gestores do mesmo departamento em grupos ativos (integridade referencial)."""
+
+    @staticmethod
+    def _negar(gestor: User, grupo: Grupo, usuario_id: int, acao: str, motivo: str):
+        # Fora do escopo = tentativa de acesso não autorizado (403 + security.forbidden).
+        registrar_evento_seguranca('security.forbidden', usuario_id=gestor.id, entity_type='grupo',
+                                   entity_id=grupo.id, acao=acao, usuario_alvo=usuario_id, motivo=motivo)
+        raise PermissionError('Só é possível alocar gestores do seu departamento.')
+
+    @staticmethod
+    def alocar(gestor: User, grupo_id: int, usuario_id: int) -> User:
+        grupo = _grupo_do_gestor(gestor, grupo_id, 'grupo.alocar')
+        if not grupo.ativo:
+            raise ValueError({'grupo': ['O grupo está inativo.']})
+        alvo = db.session.get(User, usuario_id)
+        if not alvo or alvo.anonimizado_em is not None:
+            raise LookupError('Usuário não encontrado.')
+        if alvo.role != 'gestor' or alvo.departamento_id != grupo.departamento_id:
+            AlocacaoService._negar(gestor, grupo, usuario_id, 'grupo.alocar', 'fora_do_departamento')
+        anterior = alvo.grupo_id
+        alvo.grupo_id = grupo.id
+        db.session.commit()
+        AuditService.registrar('grupo.alocar', 'grupo', grupo.id, actor=gestor,
+                               before={'usuario_id': alvo.id, 'grupo_id': anterior},
+                               after={'usuario_id': alvo.id, 'grupo_id': grupo.id})
+        return alvo
+
+    @staticmethod
+    def desalocar(gestor: User, grupo_id: int, usuario_id: int) -> None:
+        grupo = _grupo_do_gestor(gestor, grupo_id, 'grupo.desalocar')
+        alvo = db.session.get(User, usuario_id)
+        if not alvo or alvo.grupo_id != grupo.id:
+            raise LookupError('Esta pessoa não está alocada neste grupo.')
+        alvo.grupo_id = None
+        db.session.commit()
+        AuditService.registrar('grupo.desalocar', 'grupo', grupo.id, actor=gestor,
+                               before={'usuario_id': alvo.id, 'grupo_id': grupo.id},
+                               after={'usuario_id': alvo.id, 'grupo_id': None})

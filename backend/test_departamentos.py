@@ -395,5 +395,69 @@ class GruposTestCase(BaseFase8TestCase):
         self.assertEqual(self.client.delete('/api/grupos/999', headers=self._auth('obras@example.com')).status_code, 404)
 
 
+
+class AlocacaoTestCase(BaseFase8TestCase):
+    """RS11: alocação só de gestores do mesmo departamento, em grupos ativos; tudo auditado."""
+
+    def setUp(self):
+        super().setUp()
+        self.grupo = Grupo(nome='Equipe Norte', departamento_id=self.obras.id)
+        self.grupo_luz = Grupo(nome='Equipe Luz', departamento_id=self.luz.id)
+        db.session.add_all([self.grupo, self.grupo_luz])
+        db.session.commit()
+
+    def _alocar(self, grupo_id, usuario_id, email='obras@example.com'):
+        return self.client.post(f'/api/grupos/{grupo_id}/membros', json={'usuario_id': usuario_id}, headers=self._auth(email))
+
+    def test_aloca_e_desaloca_gestor_do_departamento(self):
+        alvo = User.get_user_by_email('obras2@example.com')
+        self.assertEqual(self._alocar(self.grupo.id, alvo.id).status_code, 200)
+        self.assertEqual(User.get_user_by_email('obras2@example.com').grupo_id, self.grupo.id)
+        registro = self._registros('grupo.alocar')[-1]
+        self.assertEqual((registro.actor_email, registro.after), ('obras@example.com', {'usuario_id': alvo.id, 'grupo_id': self.grupo.id}))
+
+        resposta = self.client.delete(f'/api/grupos/{self.grupo.id}/membros/{alvo.id}', headers=self._auth('obras@example.com'))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIsNone(User.get_user_by_email('obras2@example.com').grupo_id)
+        self.assertEqual(len(self._registros('grupo.desalocar')), 1)
+
+    def test_alocacao_fora_do_departamento_falha_e_e_auditada(self):
+        cidadao = User.get_user_by_email('ana@example.com')
+        gestor_luz = User.get_user_by_email('luz@example.com')
+        sem_depto = User.get_user_by_email('semdepto@example.com')
+        for alvo in (cidadao, gestor_luz, sem_depto):
+            self.assertEqual(self._alocar(self.grupo.id, alvo.id).status_code, 403, alvo.email)
+            self.assertIsNone(db.session.get(User, alvo.id).grupo_id)
+        registros = [r for r in self._registros('security.forbidden') if r.after.get('acao') == 'grupo.alocar']
+        self.assertEqual(len(registros), 3)
+        self.assertEqual(registros[0].after['usuario_alvo'], cidadao.id)
+
+    def test_grupo_de_outro_departamento_e_bloqueado(self):
+        alvo = User.get_user_by_email('obras2@example.com')
+        self.assertEqual(self._alocar(self.grupo_luz.id, alvo.id).status_code, 403)
+        resposta = self.client.delete(f'/api/grupos/{self.grupo_luz.id}/membros/{alvo.id}', headers=self._auth('obras@example.com'))
+        self.assertEqual(resposta.status_code, 403)
+
+    def test_integridade_referencial(self):
+        alvo = User.get_user_by_email('obras2@example.com')
+        self.assertEqual(self._alocar(999, alvo.id).status_code, 404)
+        self.assertEqual(self._alocar(self.grupo.id, 999).status_code, 404)
+        self.grupo.ativo = False
+        db.session.commit()
+        self.assertEqual(self._alocar(self.grupo.id, alvo.id).status_code, 422)
+        resposta = self.client.delete(f'/api/grupos/{self.grupo.id}/membros/{alvo.id}', headers=self._auth('obras@example.com'))
+        self.assertEqual(resposta.status_code, 404)  # não estava alocado
+
+    def test_entrada_invalida(self):
+        obras = self._auth('obras@example.com')
+        for corpo in ({}, {'usuario_id': 'x'}, {'usuario_id': 1, 'grupo_id': 2}):
+            resposta = self.client.post(f'/api/grupos/{self.grupo.id}/membros', json=corpo, headers=obras)
+            self.assertEqual(resposta.status_code, 400, corpo)
+
+    def test_cidadao_nao_aloca(self):
+        alvo = User.get_user_by_email('obras2@example.com')
+        self.assertEqual(self._alocar(self.grupo.id, alvo.id, email='ana@example.com').status_code, 403)
+
+
 if __name__ == '__main__':
     unittest.main()
