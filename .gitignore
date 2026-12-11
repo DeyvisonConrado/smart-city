@@ -1,0 +1,18 @@
+# Arquivos compactados não entram no repositório (Entrega 3, seção 11.5)
+*.rar
+*.zip
+*.7z
+
+# Segredos locais
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# SBOM e relatórios gerados localmente
+sbom*.json
