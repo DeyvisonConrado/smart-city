@@ -79,3 +79,36 @@ Tudo o que o diagnóstico listou foi confirmado no código. Pontos adicionais:
 8. O README aponta a API para `smart-city-z13w.onrender.com`; o front usa `smart-city-0r5m`.
 9. `/api/insights/recife` lê dados abertos da Central 156 (Neon), não as demandas do
    sistema. O escopo por departamento (Fase 8) não se aplica a ela.
+
+---
+
+## Status final (branch `seguranca/rs-implementacao`)
+
+Testes: **211 passando** (eram 65 de 67 na linha de base). Bandit sem achado alto,
+pip-audit e npm audit sem vulnerabilidade, `next build` e `eslint` sem erro.
+
+| Req. | Status | Evidência |
+|---|---|---|
+| RS01 Registro de demanda | Implementado | Auditoria `demanda.create` (`services/demandas_service.py`); `test_auditoria.AuditoriaCriacaoTestCase` |
+| RS02 Exclusão | Implementado | Soft delete `Demanda.deleted_at`, `Demanda.ativas()`; botão com confirmação no front; `SoftDeleteTestCase` |
+| RS03 Edição | Implementado | `audit_log` com antes/depois só dos campos alterados; `AuditoriaEdicaoTestCase` |
+| RS04 Listagem | Implementado | Escopo por papel (`_escopo`), log INFO sem dado pessoal; `LogDeAcessoTestCase` |
+| RS05 Detalhe | Implementado | 403 + `security.forbidden` para demanda alheia; `LogDeAcessoTestCase` |
+| RS06 Painel por departamento | Implementado | `_escopo`/`_gere`, métricas por departamento, `meu_grupo`, `dashboard.metricas`; `test_departamentos.EscopoDoGestorTestCase` |
+| RS07 Status | Implementado | `TRANSICOES_STATUS` (422), RBAC 6.2 (gestor só status/prioridade/grupo); `MaquinaDeEstadosTestCase`, `RBACTabela62TestCase` |
+| RS08 Administrador | Implementado | Papel `admin` (CLI `create-admin`), `/api/admin/departamentos`; `AdminDepartamentosTestCase` |
+| RS09 Promoção a gestor | Implementado | `POST /api/admin/usuarios/<id>/promover`, `GET /api/admin/gestores`; `PromocaoTestCase` |
+| RS10 Grupos | Implementado | `/api/grupos` com exclusão lógica e 409; `GruposTestCase` |
+| RS11 Alocação | Implementado | `/api/grupos/<id>/membros`; `AlocacaoTestCase` |
+| RS12 Autenticação | Implementado | Eventos `security.invalid_token`/`forbidden`, `auth.login_failed`; front trata 401; `EventosDeTokenTestCase` |
+| RS13 HTTPS | Parcial | HSTS na API e no front; HTTPS depende de Render/Vercel (fora do código) |
+| RS14 LGPD | Implementado (docs com `[PREENCHER]`) | `DELETE /auth/me`, `GET /auth/me/export`, `purge-deleted`, `docs/lgpd.md`; `test_lgpd.py` |
+| RS15 Rate limit | Implementado | Flask-Limiter + Redis com fallback; `RateLimitTestCase` (testes 1 e 8) |
+| RS16 Cabeçalhos/CORS | Implementado | `middlewares/security_headers.py`, `frontend/next.config.ts`; `CabecalhosTestCase`, `CorsTestCase` |
+| RS17 Validação | Implementado | `UserUpdateSchema` (400), senha forte, 64 KB / 8 MB; `test_perfis.py`, `TamanhoDoCorpoTestCase` |
+| RS18 Configuração | Implementado (requer variáveis no Render/Vercel) | `JWT_SECRET`/`DATABASE_URL` obrigatórias, `.env.example`, dependabot; `test_configuracao.py` |
+| RS19 Disponibilidade | Implementado (requer disco/cron no Render) | gunicorn, `/health/ready`, 503, `cleanup_tokens`; `FalhaDoBancoTestCase` |
+| RS20 Logs/monitoramento | Implementado | Logs JSON, `X-Request-ID`, Sentry opcional, `docs/resposta-a-incidentes.md`; `ObservabilidadeTestCase` |
+| RS21 Testes de segurança | Implementado | `test_seguranca.py` (testes 1 a 8), `loadtest/k6-demandas.js` (teste 9, não executado), `.github/workflows/ci.yml` |
+| Entrega 2 (backup) | Implementado em código; execução depende de bucket e chaves | `scripts/backup_db.py`, `verify_backups.py`, `restore_db.py`, `render.yaml`, `docs/continuidade.md`; `test_backup.py` |
+| Entrega 3 (fornecedores) | Implementado | `docs/fornecedores.md`, CI com SBOM/gitleaks/audits, `.rar` removido do índice |
