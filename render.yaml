@@ -1,0 +1,94 @@
+# Blueprint do Render (RS19, Entrega 2). Só NOMES de variáveis: os valores são preenchidos
+# no painel (sync: false) e nunca ficam no repositório.
+#
+# Atenção: este arquivo só é aplicado se o Blueprint for conectado no painel do Render.
+# O serviço web que já existe não muda sozinho por causa dele.
+services:
+  - type: web
+    name: resolveai-api
+    runtime: python
+    rootDir: backend
+    plan: starter            # disco persistente exige plano pago
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -c gunicorn.conf.py "app:create_app()"
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: uploads
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+      - key: NEON_DATABASE_URL
+        sync: false
+      - key: UPLOAD_FOLDER
+        value: /var/data/uploads/demandas
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: ACCESS_TOKEN_MINUTES
+        value: "30"
+
+  # Limpeza diária da lista de tokens revogados (RS19).
+  - type: cron
+    name: resolveai-cleanup-tokens
+    runtime: python
+    rootDir: backend
+    schedule: "0 4 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m utils.cleanup_tokens
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+
+  # Backup diário criptografado (Entrega 2, seção 10.2). Precisa de pg_dump e age no
+  # ambiente: o build baixa o age; confira se o pg_dump do ambiente é da mesma versão
+  # major do PostgreSQL (ver docs/pendencias-manuais.md).
+  - type: cron
+    name: resolveai-backup-db
+    runtime: python
+    rootDir: backend
+    schedule: "30 5 * * *"
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      mkdir -p bin &&
+      curl -fsSL https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-amd64.tar.gz
+      | tar -xz -C bin --strip-components=1 age/age
+    startCommand: PATH="$PWD/bin:$PATH" python -m scripts.backup_db
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: BACKUP_S3_BUCKET
+        sync: false
+      - key: BACKUP_S3_PREFIX
+        value: resolveai/
+      - key: BACKUP_S3_ENDPOINT_URL
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_DEFAULT_REGION
+        sync: false
+      - key: BACKUP_AGE_RECIPIENT
+        sync: false
+      - key: HEALTHCHECKS_URL
+        sync: false

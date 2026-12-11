@@ -24,3 +24,4 @@ Flask-Limiter==4.1.1
 limits==5.8.0
 redis==8.2.0
 sentry-sdk[flask]==3.1.0
+boto3==1.44.23
