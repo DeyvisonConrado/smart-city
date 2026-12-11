@@ -15,6 +15,7 @@ from schemas.demandas_schema import (
     DemandaUpdateSchema,
     valores_armazenados,
 )
+from services.audit_service import AuditService, diferencas
 from services.notificacoes_service import notificar_mudanca_status
 from utils.uploads import ALLOWED_FORMATS_LABEL, delete_image, detect_image_extension, save_image
  
@@ -176,6 +177,13 @@ class DemandaService:
         status_anterior = STATUS_POR_VALOR_ARMAZENADO.get(demanda.status, 'PENDING')
         status_mudou = 'status' in dados and dados['status'] != status_anterior
 
+        # RS03: valor anterior (formato da API) dos campos enviados, para a auditoria.
+        antes = {campo: getattr(demanda, campo) for campo in dados}
+        if 'status' in antes:
+            antes['status'] = status_anterior
+        if 'categoria' in antes:
+            antes['categoria'] = CATEGORIA_POR_VALOR_ARMAZENADO.get(demanda.categoria, 'OTHER')
+
         for campo in ['titulo', 'descricao', 'categoria', 'localizacao', 'status', 'prioridade', 'regiao']:
             if campo in dados:
                 setattr(demanda, campo, dados[campo])
@@ -188,7 +196,14 @@ class DemandaService:
         demanda.updated_at = agora
         db.session.commit()
 
+        anterior, novo = diferencas(antes, dados)
+        if anterior or novo:
+            AuditService.registrar('demanda.update', 'demanda', demanda.id, before=anterior, after=novo, actor=user)
         if status_mudou:
+            AuditService.registrar(
+                'demanda.status_change', 'demanda', demanda.id,
+                before={'status': status_anterior}, after={'status': dados['status']}, actor=user,
+            )
             notificar_mudanca_status(demanda, dados['status'], autor_da_mudanca_id=user.id)
         return demanda
  

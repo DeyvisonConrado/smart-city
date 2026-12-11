@@ -1,0 +1,94 @@
+# Decisões de implementação (segurança)
+
+Registro das escolhas feitas durante a implementação dos RS01 a RS21. As decisões 1 a 9
+vieram prontas no planejamento; as demais surgiram de conflitos entre o documento de
+requisitos e o código, e seguem a regra "a opção mais simples que atende ao documento".
+
+## Decisões tomadas no planejamento
+
+| # | Tema | Decisão | Consequência / risco residual |
+|---|---|---|---|
+| 1 | Título único de demanda | Mantida a restrição `unique=True` e a mensagem "Já existe uma demanda com este título". | **Risco conhecido (R01, enumeração):** qualquer cidadão consegue testar se um título já foi usado por outra pessoa. Tratamento futuro: unicidade por usuário ou remover a unicidade. Demandas em soft delete continuam reservando o título. |
+| 2 | Criptografia em repouso (R09) | Criptografia de disco do provedor do PostgreSQL + backups criptografados com `age` (Fase 7). Sem criptografia de campo. | `texto_busca` guarda título, descrição e localização em texto puro, o que inviabilizaria criptografia de campo sem perder a busca. Ver `docs/lgpd.md`. |
+| 3 | Expiração por inatividade | Access token de 30 min (`ACCESS_TOKEN_MINUTES`) e refresh de 7 dias com rotação. | Não há expiração por inatividade real: quem renova a cada 7 dias mantém a sessão. |
+| 4 | Fotos | Continuam em disco (`UPLOAD_FOLDER` no disco persistente). Sem S3 agora. | Escala horizontal exigirá armazenamento de objetos. Fotos acessíveis por URL com nome aleatório (UUID). |
+| 5 | Gestor criar demanda | Não pode: só o cidadão cria (tabela 6.2). Gestor e admin recebem 403. | — |
+| 6 | Front web e 401 | Limpa a sessão e redireciona ao login. Sem refresh no front web. | Com o token de 30 min, o usuário web precisa entrar de novo a cada 30 min de uso. |
+| 7 | Exclusão de conta | Anonimiza a conta e mantém as demandas (ligadas à conta anonimizada) pelo prazo de retenção. | — |
+| 8 | `hardcode_projeto.rar` | Removido do índice, sem reescrever o histórico. | O arquivo continua no histórico (sem segredos reais, ver `docs/status-requisitos.md`). |
+| 9 | Departamentos | Desenho simples da Fase 8: roteamento de demanda por categoria. | — |
+
+## Decisões tomadas durante a implementação
+
+### D10. Auditoria: tabela só de escrita (RS03 e transversais)
+
+`audit_log` não tem rota de leitura pública, atualização nem exclusão. A aplicação só faz
+`INSERT`. Uma falha ao gravar a auditoria é registrada no log e **não derruba** a
+requisição (disponibilidade acima da completude do log).
+
+Proposta (não aplicada) de trigger para PostgreSQL, que bloqueia alterações mesmo de quem
+tiver acesso direto ao banco com o usuário da aplicação:
+
+```sql
+CREATE OR REPLACE FUNCTION audit_log_somente_insercao() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_log é somente escrita (% bloqueado)', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER audit_log_sem_update_delete
+  BEFORE UPDATE OR DELETE ON audit_log
+  FOR EACH ROW EXECUTE FUNCTION audit_log_somente_insercao();
+
+-- Opcional: impedir TRUNCATE também
+CREATE TRIGGER audit_log_sem_truncate
+  BEFORE TRUNCATE ON audit_log
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_log_somente_insercao();
+```
+
+A exclusão definitiva de contas (`flask purge-deleted`) não apaga registros de auditoria.
+
+### D11. Eventos de segurança persistidos
+
+Eventos de segurança vão para o log (WARNING, campo `event`) e para `audit_log` com
+`outcome = denied`. Exceção: requisição **sem** token (401 "Token não fornecido") só vai
+para o log, para que tráfego anônimo não encha a tabela. Token inválido, expirado ou
+revogado é persistido.
+
+### D12. Máquina de estados das demandas (RS07)
+
+| De \ Para | PENDING | IN_PROGRESS | RESOLVED | REJECTED |
+|---|---|---|---|---|
+| PENDING (`aberto`) | — | sim | não | sim |
+| IN_PROGRESS (`em_andamento`) | sim | — | sim | sim |
+| RESOLVED (`concluido`) | não | não | — | não |
+| REJECTED (`cancelado`) | não | não | não | — |
+
+- Valores legados do banco são convertidos por `STATUS_POR_VALOR_ARMAZENADO` antes da regra.
+- Enviar o mesmo status atual não é transição e é aceito.
+- Transição inválida: **422** com a lista das transições permitidas.
+- Estados finais não reabrem. Reabrir exige uma demanda nova.
+- A tabela fica em `schemas/demandas_schema.py` (`TRANSICOES_STATUS`).
+
+### D13. RBAC da tabela 6.2
+
+- Gestor só altera `status` e `prioridade` (e, na Fase 8, `grupo_id`). Qualquer outro
+  campo no `PATCH` de um gestor responde 403 e gera `security.forbidden`.
+- Gestor **não envia foto** nem **exclui** demanda: a tabela 6.2 só permite status e
+  prioridade. Antes, ele podia as duas coisas em qualquer demanda.
+- Edição de conteúdo e foto: só o dono, enquanto a demanda está pendente.
+- Exclusão: só o dono, enquanto pendente (soft delete).
+
+### D14. Soft delete (RS02)
+
+`DELETE /api/demandas/<id>` preenche `deleted_at`. A demanda some de listagem, detalhe,
+métricas, edição e foto (404 para todos). O arquivo da foto continua no disco até
+`flask purge-deleted --days N`, que apaga em definitivo registro e foto. O contrato da
+resposta (200, "Demanda removida com sucesso.") não mudou.
+
+### D15. Logs de acesso (RS04, RS05)
+
+Listagem e detalhe geram log INFO (`event=demanda.list` / `demanda.view`) com id do usuário,
+papel, filtros usados (só os nomes) e total, sem dado pessoal. Na tabela `audit_log` só
+entram os acessos de gestor/admin a demandas de terceiros, para não gravar uma linha por
+consulta do próprio cidadão.

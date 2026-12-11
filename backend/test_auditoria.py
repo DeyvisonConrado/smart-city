@@ -1,0 +1,103 @@
+"""Trilha de auditoria (RS01, RS02, RS03, RS05, RS07, RS12, RS17)."""
+import json
+import os
+import unittest
+
+import apoio_testes  # noqa: F401  (JWT_SECRET e demais variáveis de teste)
+from app import create_app
+from config.extensions import db
+from models.audit_log import AuditLog
+from models.user import User
+
+SENHA = 'Senha@123'
+DEMANDA = {
+    'titulo': 'Poste apagado na praça',
+    'descricao': 'O poste da esquina está apagado há uma semana.',
+    'categoria': 'PUBLIC_LIGHTING',
+    'localizacao': 'Praça Central, 10',
+    'prioridade': 'media',
+}
+
+
+class BaseAuditoriaTestCase(unittest.TestCase):
+    def setUp(self):
+        os.environ['DATABASE_URL'] = 'sqlite:///:memory:'
+        os.environ['PUSH_NOTIFICATIONS_DISABLED'] = '1'
+        self.app = create_app()
+        self.app.config['TESTING'] = True
+        self.client = self.app.test_client()
+        self.ctx = self.app.app_context()
+        self.ctx.push()
+        db.create_all()
+        db.session.add(User(username='ana', email='ana@example.com', password=SENHA))
+        db.session.add(User(username='bruno', email='bruno@example.com', password=SENHA))
+        db.session.add(User(username='gestora', email='gestora@example.com', password=SENHA, role='gestor'))
+        db.session.commit()
+
+    def tearDown(self):
+        db.session.remove()
+        db.drop_all()
+        self.ctx.pop()
+        os.environ.pop('PUSH_NOTIFICATIONS_DISABLED', None)
+
+    def _auth(self, email='ana@example.com'):
+        token = self.client.post('/auth/login', json={'email': email, 'password': SENHA}).get_json()['data']['access_token']
+        return {'Authorization': f'Bearer {token}'}
+
+    def _criar(self, email='ana@example.com', **extra):
+        resposta = self.client.post('/api/demandas', json={**DEMANDA, **extra}, headers=self._auth(email))
+        self.assertEqual(resposta.status_code, 201, resposta.get_json())
+        return resposta.get_json()['data']['demanda']['id']
+
+    def _registros(self, action):
+        return AuditLog.query.filter_by(action=action).order_by(AuditLog.id).all()
+
+
+class AuditoriaEdicaoTestCase(BaseAuditoriaTestCase):
+    """RS03: edição grava só os campos alterados, com valor anterior e novo."""
+
+    def test_edicao_grava_antes_e_depois_so_dos_campos_alterados(self):
+        demanda_id = self._criar()
+        self.client.patch(f'/api/demandas/{demanda_id}',
+                          json={'localizacao': 'Praça Nova, 20', 'prioridade': 'media'},
+                          headers=self._auth())
+        registro = self._registros('demanda.update')[-1]
+        self.assertEqual(registro.before, {'localizacao': 'Praça Central, 10'})
+        self.assertEqual(registro.after, {'localizacao': 'Praça Nova, 20'})
+        self.assertEqual(registro.actor_email, 'ana@example.com')
+        self.assertEqual(registro.entity_type, 'demanda')
+        self.assertEqual(registro.entity_id, str(demanda_id))
+        self.assertEqual(registro.outcome, 'success')
+        self.assertIsNotNone(registro.created_at)
+
+    def test_mudanca_de_status_e_auditada(self):
+        demanda_id = self._criar()
+        self.client.patch(f'/api/demandas/{demanda_id}', json={'status': 'IN_PROGRESS'}, headers=self._auth('gestora@example.com'))
+        registro = self._registros('demanda.status_change')[-1]
+        self.assertEqual(registro.before, {'status': 'PENDING'})
+        self.assertEqual(registro.after, {'status': 'IN_PROGRESS'})
+        self.assertEqual(registro.actor_email, 'gestora@example.com')
+
+
+class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
+    """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
+
+    def test_escalada_de_privilegio_gravada_sem_valores(self):
+        headers = self._auth()
+        self.client.patch('/auth/update', json={'role': 'gestor', 'password_hash': 'abc'}, headers=headers)
+        registro = self._registros('security.privilege_escalation_attempt')[-1]
+        self.assertEqual(registro.outcome, 'denied')
+        self.assertEqual(registro.actor_email, 'ana@example.com')
+        self.assertEqual(registro.after['campos'], ['password_hash', 'role'])
+        self.assertNotIn('abc', json.dumps(registro.to_dict()))
+
+    def test_auditoria_nunca_guarda_senha(self):
+        headers = self._auth()
+        self.client.patch('/auth/update', json={'password': 'Outra#Senha1'}, headers=headers)
+        tudo = json.dumps([r.to_dict() for r in AuditLog.query.all()])
+        self.assertNotIn('Outra#Senha1', tudo)
+        self.assertNotIn(SENHA, tudo)
+
+
+if __name__ == '__main__':
+    unittest.main()

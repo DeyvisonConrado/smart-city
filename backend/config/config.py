@@ -138,6 +138,7 @@ def create_app():
     app.register_blueprint(swaggerui_blueprint, url_prefix=SWAGGER_URL)
 
     # Criar tabelas se não existirem
+    import models.audit_log  # noqa: F401  (registra a tabela audit_log no metadata)
     with app.app_context():
         db.create_all()
         apply_pending_columns(db)
