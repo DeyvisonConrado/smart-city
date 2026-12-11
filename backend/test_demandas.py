@@ -160,14 +160,16 @@ class DemandasTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 413)
         self.assertIn('foto', response.get_json()['data']['errors'])
 
-    def test_deleting_the_demand_removes_its_photo(self):
+    def test_deleting_the_demand_hides_its_photo(self):
+        # RS02 (soft delete): a foto deixa de ser servida; o arquivo só é apagado no purge-deleted.
         demanda = self._criar()
-        self._enviar_foto(demanda['id'])
+        photo_url = self._enviar_foto(demanda['id']).get_json()['data']['demanda']['photoUrl']
 
         response = self.client.delete(f"/api/demandas/{demanda['id']}", headers=self._auth('ana@example.com'))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(os.listdir(_UPLOAD_DIR), [])
+        self.assertEqual(self.client.get(photo_url.replace('http://localhost', '')).status_code, 404)
+        self.assertEqual(len(os.listdir(_UPLOAD_DIR)), 1)
 
     def test_serving_a_missing_photo_returns_404(self):
         response = self.client.get('/api/demandas/fotos/nao-existe.jpg')

@@ -17,7 +17,8 @@ from schemas.demandas_schema import (
 )
 from services.audit_service import AuditService, diferencas
 from services.notificacoes_service import notificar_mudanca_status
-from utils.uploads import ALLOWED_FORMATS_LABEL, delete_image, detect_image_extension, save_image
+from utils.eventos_seguranca import registrar_evento_seguranca
+from utils.uploads import ALLOWED_FORMATS_LABEL, detect_image_extension, delete_image, save_image
  
 # O status "pendente" existe em dois formatos no banco: o legado ('aberto', gravado na
 # criação) e o novo ('PENDING', gravado quando um gestor atualiza o status).
@@ -33,11 +34,27 @@ def _garantir_pode_editar(demanda: Demanda, user: User) -> None:
     if user.role == 'gestor':
         return
     if demanda.usuario_id != user.id:
-        raise PermissionError('Acesso negado.')
+        _negar(user, demanda, 'demanda.edit')
     if not _is_pendente(demanda):
         raise PermissionError('Apenas demandas pendentes podem ser editadas.')
  
  
+def _obter_ativa(demanda_id: int) -> Demanda:
+    """Demanda não excluída (RS02); excluída ou inexistente = 404."""
+    demanda = Demanda.ativas().filter(Demanda.id == demanda_id).first()
+    if not demanda:
+        raise LookupError('Demanda não encontrada.')
+    return demanda
+
+
+def _negar(user: User, demanda: Demanda, acao: str, mensagem: str = 'Acesso negado.'):
+    """Registra o acesso negado (security.forbidden) e interrompe com PermissionError (403)."""
+    registrar_evento_seguranca(
+        'security.forbidden', usuario_id=user.id, entity_type='demanda', entity_id=demanda.id, acao=acao,
+    )
+    raise PermissionError(mensagem)
+
+
 def _get_user_by_email(email: str) -> User:
     """
     Busca o usuário pelo e-mail extraído do payload JWT.
@@ -100,7 +117,7 @@ class DemandaService:
         user = _get_user_by_email(email)
         params = schema.load(query_params)
  
-        query = Demanda.query
+        query = Demanda.ativas()
  
         # Escopo por papel: Cidadãos só veem o que criaram
         if user.role != 'gestor':
@@ -133,9 +150,7 @@ class DemandaService:
         Retorna uma demanda pelo ID.
         Cidadãos só acessam as próprias; gestores acessam qualquer uma.
         """
-        demanda = Demanda.query.get(demanda_id)
-        if not demanda:
-            raise LookupError('Demanda não encontrada.')
+        demanda = _obter_ativa(demanda_id)
  
         user = _get_user_by_email(email)
  
@@ -152,9 +167,7 @@ class DemandaService:
           - Cidadãos só editam as próprias demandas e não podem alterar status.
           - Gestores podem editar qualquer campo de qualquer demanda.
         """
-        demanda = Demanda.query.get(demanda_id)
-        if not demanda:
-            raise LookupError('Demanda não encontrada.')
+        demanda = _obter_ativa(demanda_id)
  
         user = _get_user_by_email(email)
  
@@ -215,36 +228,30 @@ class DemandaService:
     @staticmethod
     def deletar_demanda(demanda_id: int, email: str) -> None:
         """
-        Remove uma demanda.
-        Cidadãos só podem remover as próprias com status 'aberto'.
-        Gestores podem remover qualquer demanda.
+        Exclusão lógica (RS02): preenche deleted_at. Registro e foto ficam até `flask purge-deleted`.
+        Cidadãos só podem remover as próprias com status pendente.
         """
-        demanda = Demanda.query.get(demanda_id)
-        if not demanda:
-            raise LookupError('Demanda não encontrada.')
- 
+        demanda = _obter_ativa(demanda_id)
         user = _get_user_by_email(email)
- 
+
         if user.role != 'gestor' and demanda.usuario_id != user.id:
-            raise PermissionError('Acesso negado.')
- 
+            _negar(user, demanda, 'demanda.delete')
+
         if user.role != 'gestor' and not _is_pendente(demanda):
             raise PermissionError('Apenas demandas com status "aberto" podem ser removidas.')
- 
-        foto = demanda.foto
-        db.session.delete(demanda)
+
+        demanda.deleted_at = datetime.datetime.utcnow()
         db.session.commit()
-        delete_image(foto)
- 
+        AuditService.registrar('demanda.delete', 'demanda', demanda.id, actor=user,
+                               before={'status': STATUS_POR_VALOR_ARMAZENADO.get(demanda.status, 'PENDING')})
+
     @staticmethod
     def salvar_foto(demanda_id: int, arquivo, email: str) -> Demanda:
         """
         Anexa (ou substitui) a foto de uma demanda. Mesmas regras de permissão da edição.
         O tipo é validado pelo conteúdo do arquivo, não pela extensão enviada.
         """
-        demanda = Demanda.query.get(demanda_id)
-        if not demanda:
-            raise LookupError('Demanda não encontrada.')
+        demanda = _obter_ativa(demanda_id)
 
         user = _get_user_by_email(email)
         _garantir_pode_editar(demanda, user)
@@ -278,6 +285,7 @@ class DemandaService:
         # são somados ao valor equivalente da API.
         linhas = (
             db.session.query(Demanda.status, Demanda.categoria, Demanda.regiao, db.func.count(Demanda.id))
+            .filter(Demanda.deleted_at.is_(None))
             .group_by(Demanda.status, Demanda.categoria, Demanda.regiao)
             .all()
         )
@@ -297,7 +305,7 @@ class DemandaService:
         ]
         atendidas = (
             db.session.query(Demanda.created_at, db.func.coalesce(Demanda.resolvido_em, Demanda.updated_at))
-            .filter(Demanda.status.in_(finalizados))
+            .filter(Demanda.status.in_(finalizados), Demanda.deleted_at.is_(None))
             .all()
         )
         duracoes = []

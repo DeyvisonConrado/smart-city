@@ -92,6 +92,40 @@ class AuditoriaEdicaoTestCase(BaseAuditoriaTestCase):
         self.assertEqual(registro.actor_email, 'gestora@example.com')
 
 
+class SoftDeleteTestCase(BaseAuditoriaTestCase):
+    """RS02: exclusão lógica some das consultas, é auditada e a tentativa alheia é registrada."""
+
+    def test_exclusao_logica_some_de_listagem_detalhe_e_metricas(self):
+        demanda_id = self._criar()
+        self._criar(titulo='Outra demanda qualquer')
+        self.assertEqual(self.client.delete(f'/api/demandas/{demanda_id}', headers=self._auth()).status_code, 200)
+
+        from models.demanda import Demanda
+        self.assertIsNotNone(db.session.get(Demanda, demanda_id).deleted_at)  # registro preservado
+
+        ana = self._auth()
+        lista = self.client.get('/api/demandas', headers=ana).get_json()['data']
+        self.assertEqual([d['id'] for d in lista['demandas']], [demanda_id + 1])
+        self.assertEqual(self.client.get(f'/api/demandas/{demanda_id}', headers=ana).status_code, 404)
+        self.assertEqual(self.client.patch(f'/api/demandas/{demanda_id}', json={'localizacao': 'Rua Y, 1'}, headers=ana).status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/demandas/{demanda_id}', headers=ana).status_code, 404)
+        metricas = self.client.get('/api/demandas/metricas', headers=self._auth('gestora@example.com')).get_json()['data']
+        self.assertEqual(metricas['total'], 1)
+
+        registro = self._registros('demanda.delete')[-1]
+        self.assertEqual((registro.entity_id, registro.actor_email), (str(demanda_id), 'ana@example.com'))
+
+    def test_exclusao_de_demanda_alheia_bloqueada_e_registrada(self):
+        demanda_id = self._criar()
+        resposta = self.client.delete(f'/api/demandas/{demanda_id}', headers=self._auth('bruno@example.com'))
+        self.assertEqual(resposta.status_code, 403)
+        registro = self._registros('security.forbidden')[-1]
+        self.assertEqual(registro.outcome, 'denied')
+        self.assertEqual(registro.actor_email, 'bruno@example.com')
+        self.assertEqual(registro.entity_id, str(demanda_id))
+        self.assertEqual(registro.after['acao'], 'demanda.delete')
+
+
 class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
     """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
 

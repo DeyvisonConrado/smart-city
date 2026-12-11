@@ -12,3 +12,4 @@ Esta lista registra tudo o que um cliente pode perceber de diferente.
 | 4 | RS17 | Senha nova (cadastro e troca) exige **8+ caracteres com maiúscula, minúscula, número e especial**. O login aceita as senhas antigas. | Médio: cadastro com senha fraca recebe 400 com `data.errors.password`. | Mostrar a regra na tela de cadastro e na troca de senha |
 | 5 | RS17 | `POST /auth/register` não aceita mais escolher `role` (o campo é descartado, como antes, e a tentativa é registrada). | Nenhum | Nenhuma |
 | 6 | RS17 | Corpo JSON acima de **64 KB** responde 413 no envelope padrão. A foto continua com 8 MB. | Nenhum (as demandas têm no máximo ~1,2 KB de texto) | Nenhuma |
+| 7 | RS02 | `DELETE /api/demandas/<id>` vira exclusão lógica. Resposta igual (200, "Demanda removida com sucesso."). A demanda some da listagem e o detalhe passa a 404. A foto deixa de ser servida (404). | Nenhum | Nenhuma |

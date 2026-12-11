@@ -141,4 +141,8 @@ class DemandaController:
     @staticmethod
     def servir_foto(filename: str):
         # Público de propósito: o nome é um UUID aleatório, e o <Image> do app não envia token.
+        # RS02: foto de demanda excluída (ou que não pertence a nenhuma demanda) = 404.
+        from models.demanda import Demanda
+        if not Demanda.ativas().filter(Demanda.foto == filename).first():
+            return standard_response(message='Recurso não encontrado.', status_code=404)
         return send_from_directory(current_app.config['UPLOAD_FOLDER'], filename)

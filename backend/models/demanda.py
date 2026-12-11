@@ -30,9 +30,15 @@ class Demanda(db.Model):
     # Título + descrição + localização normalizados, para a busca ignorar maiúsculas e acentos
     # em qualquer banco (SQLite/PostgreSQL). Mantido pelos eventos no fim deste arquivo.
     texto_busca = db.Column(db.Text, nullable=True)
-    # setor_id
+    # RS02: exclusão lógica. Preenchido = demanda excluída (some de todas as consultas).
+    deleted_at = db.Column(db.DateTime, nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.datetime.utcnow)
     updated_at = db.Column(db.DateTime)
+
+    @classmethod
+    def ativas(cls):
+        """Consulta base: só demandas não excluídas (RS02)."""
+        return cls.query.filter(cls.deleted_at.is_(None))
 
     def to_dict(self):
         return {
