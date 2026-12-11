@@ -72,18 +72,41 @@ Siga os passos abaixo para configurar o ambiente de desenvolvimento na sua máqu
    ```
 4. Abra http://localhost:3000 no seu navegador para ver a aplicação rodando.
 
-## 3 Variáveis de Ambiente (Back-end)
+## 3 Variáveis de Ambiente
 
-As seguintes variáveis devem ser configuradas no arquivo `backend/.env`:
+Lista completa e comentada em [`backend/.env.example`](backend/.env.example) e
+[`frontend/.env.example`](frontend/.env.example). Copie para `.env` e preencha; o `.env`
+nunca vai para o git.
 
-| Variável | Descrição | Exemplo |
+### Back-end (`backend/.env`, ou variáveis do Render)
+
+| Variável | Obrigatória | Descrição |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | URL de conexão com o banco de dados PostgreSQL. | `postgresql://user:pass@localhost:5432/db` |
-| `SECRET_KEY` | Chave secreta usada pelo Flask para assinar sessões e outros dados. | `sua_chave_secreta_aqui` |
-| `JWT_SECRET` | Chave secreta específica para a geração e validação de tokens JWT. | `sua_chave_jwt_secreta_aqui` |
-| `UPLOAD_FOLDER` | (Opcional) Pasta onde as fotos das demandas são salvas. Padrão: `backend/uploads/demandas` (ignorada pelo git). | `/var/data/smartcity/fotos` |
-| `PUSH_NOTIFICATIONS_DISABLED` | (Opcional) `1` desliga o envio de notificações push (Expo Push API). | `1` |
-| `MAX_UPLOAD_BYTES` | (Opcional) Tamanho máximo do upload de foto, em bytes. Padrão: 8 MB. | `8388608` |
+| `DATABASE_URL` | **sim** | URL do PostgreSQL. A API não inicia sem ela. |
+| `JWT_SECRET` | **sim** | Chave de assinatura dos JWT (valor aleatório longo: `python -c "import secrets; print(secrets.token_urlsafe(48))"`). A API não inicia sem ela. Trocar desloga todos os usuários. |
+| `CORS_ORIGINS` | em produção | Origens do front web, separadas por vírgula. Sem ela, nenhuma origem é liberada (com `FLASK_DEBUG=1`, libera `localhost:3000`). |
+| `REDIS_URL` | recomendada | Armazena os contadores do rate limit entre workers. Sem ela, usa memória local. |
+| `TRUSTED_PROXY_COUNT` | não | Proxies na frente da API (Render: `1`, o padrão). |
+| `ACCESS_TOKEN_MINUTES` | não | Duração do token de acesso. Padrão: 30. |
+| `UPLOAD_FOLDER` | em produção | Pasta das fotos. Em produção, aponte para o **disco persistente**. Padrão: `uploads/demandas` (ignorada pelo git). |
+| `MAX_UPLOAD_BYTES` | não | Tamanho máximo da foto. Padrão: 8 MB. |
+| `SENTRY_DSN` | não | Liga o Sentry (sem dados pessoais). |
+| `FLASK_DEBUG` | não | `1` liga o modo debug (só local). |
+| `PUSH_NOTIFICATIONS_DISABLED` | não | `1` desliga as notificações push. |
+| `NEON_DATABASE_URL` | não | Dados abertos da Central 156 (`/api/insights/recife`). |
+
+### Front-end (`frontend/.env.local`, ou variáveis da Vercel)
+
+| Variável | Obrigatória | Descrição |
+| :--- | :--- | :--- |
+| `NEXT_PUBLIC_API_URL` | **sim em produção** | URL da API. Fora de produção, o padrão é `http://localhost:5000`. Vai para o navegador: nunca coloque segredo aqui. |
+
+### Segurança, operação e LGPD
+
+Documentação em [`docs/`](docs/): decisões (`decisoes.md`), impacto nos clientes
+(`impacto-mobile.md`), LGPD (`lgpd.md`), continuidade e backup (`continuidade.md`), resposta
+a incidentes (`resposta-a-incidentes.md`), fornecedores (`fornecedores.md`) e o checklist do
+que depende de painéis externos (`pendencias-manuais.md`).
 
 ## 4 Estrutura do Projeto
 
