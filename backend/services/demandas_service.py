@@ -1,5 +1,6 @@
 import datetime
- 
+import logging
+
 from config.extensions import db
 from models.demanda import Demanda, normalizar_busca
 from models.user import User
@@ -19,7 +20,9 @@ from services.audit_service import AuditService, diferencas
 from services.notificacoes_service import notificar_mudanca_status
 from utils.eventos_seguranca import registrar_evento_seguranca
 from utils.uploads import ALLOWED_FORMATS_LABEL, detect_image_extension, delete_image, save_image
- 
+
+logger = logging.getLogger('acesso')
+
 # O status "pendente" existe em dois formatos no banco: o legado ('aberto', gravado na
 # criação) e o novo ('PENDING', gravado quando um gestor atualiza o status).
 STATUS_PENDENTES = ('aberto', 'PENDING')
@@ -37,8 +40,8 @@ def _garantir_pode_editar(demanda: Demanda, user: User) -> None:
         _negar(user, demanda, 'demanda.edit')
     if not _is_pendente(demanda):
         raise PermissionError('Apenas demandas pendentes podem ser editadas.')
- 
- 
+
+
 def _obter_ativa(demanda_id: int) -> Demanda:
     """Demanda não excluída (RS02); excluída ou inexistente = 404."""
     demanda = Demanda.ativas().filter(Demanda.id == demanda_id).first()
@@ -55,6 +58,19 @@ def _negar(user: User, demanda: Demanda, acao: str, mensagem: str = 'Acesso nega
     raise PermissionError(mensagem)
 
 
+def _registrar_acesso(evento: str, user: User, demanda: Demanda | None = None, **campos) -> None:
+    """RS04/RS05: log INFO de acesso, sem dado pessoal (só ids, papel e nomes de filtros).
+
+    Na auditoria entram só os acessos de gestor/admin a demandas de terceiros (D15).
+    """
+    dados = {'usuario_id': user.id, 'papel': user.role, **campos}
+    if demanda is not None:
+        dados['demanda_id'] = demanda.id
+    logger.info('Acesso: %s', evento, extra={'event': evento, 'dados': dados})
+    if user.role != 'cidadao' and (demanda is None or demanda.usuario_id != user.id):
+        AuditService.registrar(evento, 'demanda', demanda.id if demanda else None, after=campos or None, actor=user)
+
+
 def _get_user_by_email(email: str) -> User:
     """
     Busca o usuário pelo e-mail extraído do payload JWT.
@@ -64,10 +80,10 @@ def _get_user_by_email(email: str) -> User:
     if not user:
         raise LookupError('Usuário não encontrado.')
     return user
- 
- 
+
+
 class DemandaService:
- 
+
     @staticmethod
     def criar_demanda(data: dict, email: str) -> Demanda:
         """
@@ -78,10 +94,10 @@ class DemandaService:
         erros = schema.validate(data)
         if erros:
             raise ValueError(erros)
- 
+
         user = _get_user_by_email(email)
         dados = schema.load(data)
- 
+
         demanda = Demanda(
             titulo=dados['titulo'],
             descricao=dados['descricao'],
@@ -92,7 +108,7 @@ class DemandaService:
             status='aberto',
             usuario_id=user.id,
         )
- 
+
         db.session.add(demanda)
         db.session.commit()
         # RS01: quem criou, quando (created_at do registro) e o id da demanda.
@@ -101,7 +117,7 @@ class DemandaService:
             after={'categoria': demanda.categoria, 'prioridade': demanda.prioridade, 'status': 'PENDING'},
         )
         return demanda
- 
+
     @staticmethod
     def listar_demandas(query_params: dict, email: str):
         """
@@ -113,16 +129,16 @@ class DemandaService:
         erros = schema.validate(query_params)
         if erros:
             raise ValueError(erros)
- 
+
         user = _get_user_by_email(email)
         params = schema.load(query_params)
- 
+
         query = Demanda.ativas()
- 
+
         # Escopo por papel: Cidadãos só veem o que criaram
         if user.role != 'gestor':
             query = query.filter_by(usuario_id=user.id)
- 
+
         # Filtros opcionais
         # status/categoria: o banco guarda valores legados ('aberto', 'infraestrutura'...) e novos;
         # o filtro aceita o valor da API e casa com todos os equivalentes.
@@ -139,11 +155,14 @@ class DemandaService:
             # '%' e '_' digitados pelo usuário são literais, não curingas do LIKE.
             literal = termo.replace('!', '!!').replace('%', '!%').replace('_', '!_')
             query = query.filter(Demanda.texto_busca.like(f'%{literal}%', escape='!'))
- 
+
         query = query.order_by(Demanda.created_at.desc())
- 
-        return query.paginate(page=params['page'], per_page=params['per_page'], error_out=False)
- 
+
+        paginacao = query.paginate(page=params['page'], per_page=params['per_page'], error_out=False)
+        filtros = sorted(campo for campo in params if campo not in ('page', 'per_page'))
+        _registrar_acesso('demanda.list', user, filtros=filtros, pagina=params['page'], total=paginacao.total)
+        return paginacao
+
     @staticmethod
     def obter_demanda(demanda_id: int, email: str) -> Demanda:
         """
@@ -151,14 +170,15 @@ class DemandaService:
         Cidadãos só acessam as próprias; gestores acessam qualquer uma.
         """
         demanda = _obter_ativa(demanda_id)
- 
+
         user = _get_user_by_email(email)
- 
+
         if user.role != 'gestor' and demanda.usuario_id != user.id:
-            raise PermissionError('Acesso negado.')
- 
+            _negar(user, demanda, 'demanda.view')
+
+        _registrar_acesso('demanda.view', user, demanda)
         return demanda
- 
+
     @staticmethod
     def atualizar_demanda(demanda_id: int, data: dict, email: str) -> Demanda:
         """
@@ -168,21 +188,21 @@ class DemandaService:
           - Gestores podem editar qualquer campo de qualquer demanda.
         """
         demanda = _obter_ativa(demanda_id)
- 
+
         user = _get_user_by_email(email)
- 
+
         _garantir_pode_editar(demanda, user)
- 
+
         if user.role != 'gestor' and 'status' in data:
             raise PermissionError('Apenas gestores podem alterar o status de uma demanda.')
- 
+
         schema = DemandaUpdateSchema()
         erros = schema.validate(data)
         if erros:
             raise ValueError(erros)
- 
+
         dados = schema.load(data)
- 
+
         # Unicidade do título excluindo o próprio registro
         if 'titulo' in dados:
             conflito = Demanda.query.filter(
@@ -191,7 +211,7 @@ class DemandaService:
             ).first()
             if conflito:
                 raise ValueError({'titulo': ['Já existe uma demanda com este título.']})
- 
+
         status_anterior = STATUS_POR_VALOR_ARMAZENADO.get(demanda.status, 'PENDING')
         status_mudou = 'status' in dados and dados['status'] != status_anterior
 
@@ -224,7 +244,7 @@ class DemandaService:
             )
             notificar_mudanca_status(demanda, dados['status'], autor_da_mudanca_id=user.id)
         return demanda
- 
+
     @staticmethod
     def deletar_demanda(demanda_id: int, email: str) -> None:
         """

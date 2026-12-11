@@ -126,6 +126,40 @@ class SoftDeleteTestCase(BaseAuditoriaTestCase):
         self.assertEqual(registro.after['acao'], 'demanda.delete')
 
 
+class LogDeAcessoTestCase(BaseAuditoriaTestCase):
+    """RS04/RS05: acesso à listagem e ao detalhe gera log INFO sem dado pessoal."""
+
+    def test_listagem_gera_log_sem_dado_pessoal(self):
+        self._criar()
+        headers = self._auth()
+        with self.assertLogs('acesso', level='INFO') as logs:
+            self.client.get('/api/demandas?q=poste&status=PENDING', headers=headers)
+        registro = logs.records[-1]
+        self.assertEqual(registro.event, 'demanda.list')
+        self.assertEqual(registro.dados['filtros'], ['q', 'status'])
+        texto = str(registro.dados)
+        for pessoal in ('ana@example.com', 'poste', 'Praça Central'):
+            self.assertNotIn(pessoal, texto)
+
+    def test_detalhe_alheio_negado_e_registrado(self):
+        demanda_id = self._criar()
+        resposta = self.client.get(f'/api/demandas/{demanda_id}', headers=self._auth('bruno@example.com'))
+        self.assertEqual(resposta.status_code, 403)
+        registro = self._registros('security.forbidden')[-1]
+        self.assertEqual((registro.after['acao'], registro.actor_email), ('demanda.view', 'bruno@example.com'))
+
+    def test_acesso_do_gestor_a_demanda_de_terceiro_e_auditado(self):
+        demanda_id = self._criar()
+        self.client.get(f'/api/demandas/{demanda_id}', headers=self._auth('gestora@example.com'))
+        registro = self._registros('demanda.view')[-1]
+        self.assertEqual((registro.actor_email, registro.entity_id), ('gestora@example.com', str(demanda_id)))
+
+    def test_acesso_do_dono_nao_enche_a_auditoria(self):
+        demanda_id = self._criar()
+        self.client.get(f'/api/demandas/{demanda_id}', headers=self._auth())
+        self.assertEqual(self._registros('demanda.view'), [])
+
+
 class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
     """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
 

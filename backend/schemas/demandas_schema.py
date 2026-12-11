@@ -1,13 +1,13 @@
 from flask import url_for
 from marshmallow import Schema, fields, validate, validates, ValidationError, EXCLUDE
 from models.demanda import Demanda
- 
- 
+
+
 CATEGORIAS_VALIDAS = [
     'ROAD_MAINTENANCE', 'PUBLIC_LIGHTING', 'GARBAGE_COLLECTION',
     'SANITATION', 'INSPECTION', 'OTHER'
 ]
- 
+
 STATUS_VALIDOS    = ['PENDING', 'IN_PROGRESS', 'RESOLVED', 'REJECTED']
 PRIORIDADES_VALIDAS = ['baixa', 'media', 'alta', 'urgente']
 REGIOES_VALIDAS     = ['CENTRO', 'NORTE', 'SUL', 'LESTE', 'OESTE']
@@ -39,30 +39,30 @@ def valores_armazenados(mapeamento: dict, valor_api: str) -> list:
     """Todos os valores gravados no banco que a API apresenta como `valor_api` (para filtrar)."""
     return [armazenado for armazenado, api in mapeamento.items() if api == valor_api]
 
- 
- 
+
+
 class DemandaCreateSchema(Schema):
     class Meta:
         unknown = EXCLUDE
- 
+
     titulo     = fields.String(required=True, validate=validate.Length(min=5, max=120))
     descricao  = fields.String(required=True, validate=validate.Length(min=10, max=500))
     categoria  = fields.String(required=True, validate=validate.OneOf(CATEGORIAS_VALIDAS))
     localizacao = fields.String(required=True, validate=validate.Length(min=3, max=500))
     prioridade = fields.String(required=True, validate=validate.OneOf(PRIORIDADES_VALIDAS))
     regiao     = fields.String(allow_none=True, validate=validate.OneOf(REGIOES_VALIDAS))
- 
+
     @validates('titulo')
     def validate_titulo_unico(self, value, **kwargs):
         if Demanda.query.filter_by(titulo=value).first():
             raise ValidationError('Já existe uma demanda com este título.')
- 
- 
+
+
 class DemandaUpdateSchema(Schema):
     """Todos os campos opcionais — apenas o que for enviado será atualizado (PATCH)."""
     class Meta:
         unknown = EXCLUDE
- 
+
     titulo      = fields.String(validate=validate.Length(min=5, max=120))
     descricao   = fields.String(validate=validate.Length(min=10, max=500))
     categoria   = fields.String(validate=validate.OneOf(CATEGORIAS_VALIDAS))
@@ -70,13 +70,13 @@ class DemandaUpdateSchema(Schema):
     status      = fields.String(validate=validate.OneOf(STATUS_VALIDOS))
     prioridade  = fields.String(validate=validate.OneOf(PRIORIDADES_VALIDAS))
     regiao      = fields.String(allow_none=True, validate=validate.OneOf(REGIOES_VALIDAS))
- 
- 
+
+
 class DemandaQuerySchema(Schema):
     """Valida e tipifica os query params de listagem."""
     class Meta:
         unknown = EXCLUDE
- 
+
     status     = fields.String(validate=validate.OneOf(STATUS_VALIDOS))
     prioridade = fields.String(validate=validate.OneOf(PRIORIDADES_VALIDAS))
     categoria  = fields.String(validate=validate.OneOf(CATEGORIAS_VALIDAS))
