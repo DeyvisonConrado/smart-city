@@ -5,7 +5,6 @@ import time
 from datetime import datetime
 from flask import Flask, abort, g, request
 from werkzeug.middleware.proxy_fix import ProxyFix
-from flask_cors import CORS
 
 # Garante encoding UTF-8 no stdout (resolve acentuação no Windows)
 sys.stdout.reconfigure(encoding="utf-8")
@@ -32,6 +31,7 @@ from routes.insights_routes import insights_bp
 
 # middlewares
 from middlewares.error_handler import ErrorHandler
+from middlewares.security_headers import configurar_cors, registrar_cabecalhos
 from .extensions import db, bcrypt, limiter
 from utils.schema_migrations import apply_pending_columns, backfill_texto_busca
 from dotenv import load_dotenv
@@ -98,7 +98,9 @@ def create_app():
     bcrypt.init_app(app)
     limiter.init_app(app)
 
-    CORS(app)
+    # RS16: CORS só para as origens de CORS_ORIGINS e cabeçalhos de segurança em toda resposta.
+    configurar_cors(app)
+    registrar_cabecalhos(app)
     ErrorHandler(app)
 
     # Garante que o handler está presente no processo filho do reloader

@@ -5,6 +5,10 @@ from services.demandas_service import DemandaService
 from utils.responses import standard_response
 from schemas.demandas_schema import DemandaResponseSchema
 
+# Extensões gravadas por utils/uploads.save_image (decididas pela assinatura do arquivo).
+TIPOS_DE_FOTO = {'jpg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp', 'heic': 'image/heic'}
+
+
 class DemandaController:
     demanda_response_schema = DemandaResponseSchema()
 
@@ -147,4 +151,9 @@ class DemandaController:
         from models.demanda import Demanda
         if not Demanda.ativas().filter(Demanda.foto == filename).first():
             return standard_response(message='Recurso não encontrado.', status_code=404)
-        return send_from_directory(current_app.config['UPLOAD_FOLDER'], filename)
+        # RS16: Content-Type pela extensão validada no upload (nunca adivinhado) + nosniff.
+        extensao = filename.rsplit('.', 1)[-1].lower()
+        mimetype = TIPOS_DE_FOTO.get(extensao, 'application/octet-stream')
+        resposta = send_from_directory(current_app.config['UPLOAD_FOLDER'], filename, mimetype=mimetype)
+        resposta.headers['X-Content-Type-Options'] = 'nosniff'
+        return resposta

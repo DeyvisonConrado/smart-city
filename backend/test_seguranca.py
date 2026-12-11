@@ -205,5 +205,87 @@ class RateLimitTestCase(BaseSegurancaTestCase):
             os.environ.pop('REDIS_URL', None)
         self.assertEqual(resposta.status_code, 200)
 
+
+class CabecalhosTestCase(BaseSegurancaTestCase):
+    """Teste 5 (RS16): cabeçalhos de segurança e no-store."""
+
+    def test_cabecalhos_de_seguranca_em_resposta_json(self):
+        resposta = self.client.get('/health')
+        self.assertEqual(resposta.headers['Strict-Transport-Security'], 'max-age=31536000')
+        self.assertEqual(resposta.headers['X-Content-Type-Options'], 'nosniff')
+        self.assertEqual(resposta.headers['X-Frame-Options'], 'DENY')
+        self.assertEqual(resposta.headers['Referrer-Policy'], 'no-referrer')
+        self.assertEqual(resposta.headers['Content-Security-Policy'], "default-src 'none'; frame-ancestors 'none'")
+
+    def test_swagger_sem_csp_restrita(self):
+        resposta = self.client.get('/swagger.yaml')
+        self.assertNotIn('Content-Security-Policy', resposta.headers)
+        self.assertEqual(resposta.headers['X-Content-Type-Options'], 'nosniff')
+        resposta.close()
+
+    def test_no_store_em_auth_e_respostas_autenticadas(self):
+        login = self.client.post('/auth/login', json={'email': 'ana@example.com', 'password': SENHA})
+        self.assertEqual(login.headers['Cache-Control'], 'no-store')
+        lista = self.client.get('/api/demandas', headers=self._auth())
+        self.assertEqual(lista.headers['Cache-Control'], 'no-store')
+
+    def test_foto_com_tipo_pela_extensao_e_nosniff(self):
+        demanda_id = self._criar_demanda()
+        conteudo = b'\x89PNG\r\n\x1a\n' + b'\x00' * 32
+        resposta = self.client.put(f'/api/demandas/{demanda_id}/foto', headers=self._auth(), content_type='multipart/form-data',
+                                   data={'foto': (io.BytesIO(conteudo), 'x.jpg', 'text/html')})
+        url = resposta.get_json()['data']['demanda']['photoUrl'].replace('http://localhost', '')
+        foto = self.client.get(url)
+        self.assertEqual(foto.mimetype, 'image/png')
+        self.assertEqual(foto.headers['X-Content-Type-Options'], 'nosniff')
+        foto.close()
+
+
+class CorsTestCase(unittest.TestCase):
+    """Teste 6 (RS16): origem não autorizada não recebe Access-Control-Allow-Origin."""
+
+    def _app(self, **ambiente):
+        antigos = {chave: os.environ.get(chave) for chave in ('CORS_ORIGINS', 'FLASK_DEBUG')}
+        try:
+            for chave in antigos:
+                os.environ.pop(chave, None)
+            os.environ.update(ambiente)
+            os.environ['DATABASE_URL'] = 'sqlite:///:memory:'
+            app = create_app()
+        finally:
+            for chave, valor in antigos.items():
+                if valor is None:
+                    os.environ.pop(chave, None)
+                else:
+                    os.environ[chave] = valor
+        return app.test_client()
+
+    def _preflight(self, client, origem):
+        return client.options('/auth/login', headers={
+            'Origin': origem, 'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': 'Content-Type',
+        })
+
+    def test_origem_autorizada_recebe_allow_origin(self):
+        client = self._app(CORS_ORIGINS='https://front.exemplo.app, https://outro.exemplo.app')
+        resposta = self._preflight(client, 'https://front.exemplo.app')
+        self.assertEqual(resposta.headers.get('Access-Control-Allow-Origin'), 'https://front.exemplo.app')
+
+    def test_origem_nao_autorizada_sem_allow_origin(self):
+        client = self._app(CORS_ORIGINS='https://front.exemplo.app')
+        resposta = self._preflight(client, 'https://malicioso.exemplo.com')
+        self.assertNotIn('Access-Control-Allow-Origin', resposta.headers)
+        simples = client.get('/health', headers={'Origin': 'https://malicioso.exemplo.com'})
+        self.assertNotIn('Access-Control-Allow-Origin', simples.headers)
+
+    def test_producao_sem_variavel_nao_libera_nenhuma_origem(self):
+        client = self._app()
+        self.assertNotIn('Access-Control-Allow-Origin', self._preflight(client, 'http://localhost:3000').headers)
+
+    def test_desenvolvimento_libera_localhost(self):
+        client = self._app(FLASK_DEBUG='1')
+        resposta = self._preflight(client, 'http://localhost:3000')
+        self.assertEqual(resposta.headers.get('Access-Control-Allow-Origin'), 'http://localhost:3000')
+
 if __name__ == '__main__':
     unittest.main()
