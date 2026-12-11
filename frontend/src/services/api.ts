@@ -72,5 +72,10 @@ export const api = {
       const response = await apiClient.patch(`/api/demandas/${id}`, { status: novoStatus });
       return response.data.data.demanda;
     },
+
+    // RS02: exclusão (lógica no backend). Só o dono, enquanto a demanda está pendente.
+    remove: async (id: string): Promise<void> => {
+      await apiClient.delete(`/api/demandas/${id}`);
+    },
   },
 };

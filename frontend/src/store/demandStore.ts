@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { api } from '../services/api';
+import { mensagemDeErro } from '../services/apiClient';
 import { Demand, CreateDemandDTO } from '@/types/Demand';
 import { DemandStatus } from '@/types/Status';
 
@@ -14,9 +15,10 @@ interface DemandState {
   fetchDemandas: () => Promise<void>;
   addDemanda: (data: CreateDemandDTO) => Promise<void>;
   updateStatusDemanda: (id: string, newStatus: DemandStatus) => Promise<void>;
+  deleteDemanda: (id: string) => Promise<boolean>;
 }
 
-export const useDemandStore = create<DemandState>((set, get) => ({
+export const useDemandStore = create<DemandState>((set) => ({
   demandas: [],
   isLoading: false,
   error: null,
@@ -30,7 +32,7 @@ export const useDemandStore = create<DemandState>((set, get) => ({
       set({ demandas: dados, isLoading: false });
     } catch (err) {
       console.error("Falha ao buscar demandas:", err);
-      set({ error: 'Erro ao carregar demandas', isLoading: false });
+      set({ error: mensagemDeErro(err, 'Erro ao carregar demandas'), isLoading: false });
     }
   },
 
@@ -45,7 +47,7 @@ export const useDemandStore = create<DemandState>((set, get) => ({
       }));
     } catch (err) {
       console.error("Falha ao criar demanda:", err);
-      set({ error: 'Erro ao criar demanda', isLoading: false });
+      set({ error: mensagemDeErro(err, 'Erro ao criar demanda'), isLoading: false });
     }
   },
 
@@ -62,7 +64,23 @@ export const useDemandStore = create<DemandState>((set, get) => ({
       }));
     } catch (err) {
       console.error("Falha ao atualizar status:", err);
-      set({ error: 'Erro ao atualizar status', isLoading: false });
+      set({ error: mensagemDeErro(err, 'Erro ao atualizar status'), isLoading: false });
+    }
+  },
+
+  deleteDemanda: async (id) => {
+    set({ isLoading: true, error: null });
+    try {
+      await api.demandas.remove(id);
+      set((state) => ({
+        demandas: state.demandas.filter((demanda) => demanda.id !== id),
+        isLoading: false,
+      }));
+      return true;
+    } catch (err) {
+      console.error('Falha ao excluir demanda:', err);
+      set({ error: mensagemDeErro(err, 'Erro ao excluir demanda'), isLoading: false });
+      return false;
     }
   }
 }));

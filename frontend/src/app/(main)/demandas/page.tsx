@@ -19,7 +19,13 @@ import { DemandCategory } from '@/types/Category';
 import { useRole } from '@/hooks/useRole';
 
 
-const STATUS_OPTIONS: DemandStatus[] = ['PENDING', 'IN_PROGRESS', 'RESOLVED', 'REJECTED'];
+// RS07: mesma máquina de estados da API (schemas/demandas_schema.py, TRANSICOES_STATUS).
+const TRANSICOES: Record<DemandStatus, DemandStatus[]> = {
+  PENDING: ['IN_PROGRESS', 'REJECTED'],
+  IN_PROGRESS: ['RESOLVED', 'REJECTED', 'PENDING'],
+  RESOLVED: [],
+  REJECTED: [],
+};
 
 const STATUS_COLOR: Record<DemandStatus, string> = {
   PENDING: 'yellow',
@@ -45,7 +51,7 @@ const CATEGORY_LABELS: Record<DemandCategory, string> = {
 };
 
 export default function Demandas() {
-  const { demandas, isLoading, error, fetchDemandas, updateStatusDemanda } = useDemandStore();
+  const { demandas, isLoading, error, fetchDemandas, updateStatusDemanda, deleteDemanda } = useDemandStore();
   const [pendingStatusById, setPendingStatusById] = useState<Record<string, DemandStatus>>({});
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const { isStaff } = useRole();
@@ -67,6 +73,17 @@ export default function Demandas() {
     setUpdatingId(null);
   }
 
+  // RS02: exclusão só com confirmação explícita.
+  async function handleDelete(demanda: Demand) {
+    const confirmado = window.confirm(
+      `Excluir a demanda "${demanda.title}"?\n\nEla deixará de aparecer na sua lista. Esta ação não pode ser desfeita por você.`,
+    );
+    if (!confirmado) return;
+    setUpdatingId(demanda.id);
+    await deleteDemanda(demanda.id);
+    setUpdatingId(null);
+  }
+
   return (
     <Box py={8} px={6} maxW="1100px" w="full" mx="auto">
       <Heading size="lg" mb={6} color="blue.600">
@@ -84,6 +101,7 @@ export default function Demandas() {
               const selectedStatus = pendingStatusById[demanda.id] ?? demanda.status;
               const hasStatusChanged = selectedStatus !== demanda.status;
               const isUpdatingCurrent = updatingId === demanda.id;
+              const statusPossiveis = [demanda.status, ...TRANSICOES[demanda.status]];
 
               return (
                 <Box key={demanda.id} borderWidth="1px" borderColor="gray.200" borderRadius="md" p={4}>
@@ -114,7 +132,7 @@ export default function Demandas() {
                               value={selectedStatus}
                               onChange={(e) => handleSelectStatus(demanda.id, e.target.value as DemandStatus)}
                             >
-                              {STATUS_OPTIONS.map((status) => (
+                              {statusPossiveis.map((status) => (
                                 <option key={status} value={status}>
                                   {STATUS_LABELS[status]}
                                 </option>
@@ -134,6 +152,21 @@ export default function Demandas() {
                             Atualizar status
                           </Button>
                         </>
+                      )}
+
+                      {/* Cidadão exclui a própria demanda enquanto pendente (RS02) */}
+                      {!isStaff && demanda.status === 'PENDING' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          colorPalette="red"
+                          onClick={() => handleDelete(demanda)}
+                          disabled={isUpdatingCurrent}
+                          loading={isUpdatingCurrent}
+                          loadingText="Excluindo"
+                        >
+                          Excluir
+                        </Button>
                       )}
                     </Stack>
                   </Flex>
