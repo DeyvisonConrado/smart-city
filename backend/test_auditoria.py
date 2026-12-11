@@ -188,6 +188,41 @@ class EventosDeTokenTestCase(BaseAuditoriaTestCase):
         self.assertEqual((registro.actor_email, registro.after['acao']), ('ana@example.com', 'perfil_insuficiente'))
 
 
+class MaquinaDeEstadosTestCase(BaseAuditoriaTestCase):
+    """RS07: só transições válidas; inválida = 422 com mensagem clara."""
+
+    def _status(self, demanda_id, status):
+        return self.client.patch(f'/api/demandas/{demanda_id}', json={'status': status},
+                                 headers=self._auth('gestora@example.com'))
+
+    def test_tabela_de_transicoes(self):
+        from schemas.demandas_schema import transicao_permitida
+        casos = {
+            ('PENDING', 'IN_PROGRESS'): True, ('PENDING', 'REJECTED'): True, ('PENDING', 'RESOLVED'): False,
+            ('IN_PROGRESS', 'RESOLVED'): True, ('IN_PROGRESS', 'REJECTED'): True, ('IN_PROGRESS', 'PENDING'): True,
+            ('RESOLVED', 'PENDING'): False, ('RESOLVED', 'IN_PROGRESS'): False, ('REJECTED', 'PENDING'): False,
+            ('RESOLVED', 'RESOLVED'): True,
+        }
+        for (de, para), esperado in casos.items():
+            self.assertEqual(transicao_permitida(de, para), esperado, f'{de} -> {para}')
+
+    def test_transicao_invalida_retorna_422(self):
+        demanda_id = self._criar()
+        resposta = self._status(demanda_id, 'RESOLVED')
+        self.assertEqual(resposta.status_code, 422)
+        self.assertIn('PENDING → RESOLVED', resposta.get_json()['data']['errors']['status'][0])
+
+    def test_valor_legado_do_banco_segue_a_mesma_regra(self):
+        from models.demanda import Demanda
+        demanda_id = self._criar()
+        db.session.get(Demanda, demanda_id).status = 'concluido'  # legado de RESOLVED
+        db.session.commit()
+        self.assertEqual(self._status(demanda_id, 'PENDING').status_code, 422)
+        db.session.get(Demanda, demanda_id).status = 'em_andamento'  # legado de IN_PROGRESS
+        db.session.commit()
+        self.assertEqual(self._status(demanda_id, 'RESOLVED').status_code, 200)
+
+
 class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
     """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
 

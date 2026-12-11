@@ -11,9 +11,11 @@ from schemas.demandas_schema import (
     STATUS_FINALIZADOS,
     STATUS_POR_VALOR_ARMAZENADO,
     STATUS_VALIDOS,
+    TRANSICOES_STATUS,
     DemandaCreateSchema,
     DemandaQuerySchema,
     DemandaUpdateSchema,
+    transicao_permitida,
     valores_armazenados,
 )
 from services.audit_service import AuditService, diferencas
@@ -214,6 +216,13 @@ class DemandaService:
 
         status_anterior = STATUS_POR_VALOR_ARMAZENADO.get(demanda.status, 'PENDING')
         status_mudou = 'status' in dados and dados['status'] != status_anterior
+
+        # RS07: só transições previstas na máquina de estados (inválida = 422).
+        if 'status' in dados and not transicao_permitida(status_anterior, dados['status']):
+            permitidas = ', '.join(TRANSICOES_STATUS.get(status_anterior, ())) or 'nenhuma (status final)'
+            raise ValueError({'status': [
+                f'Transição de status inválida: {status_anterior} → {dados["status"]}. Permitidas: {permitidas}.'
+            ]})
 
         # RS03: valor anterior (formato da API) dos campos enviados, para a auditoria.
         antes = {campo: getattr(demanda, campo) for campo in dados}

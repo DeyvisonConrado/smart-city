@@ -112,15 +112,25 @@ class AcompanhamentoTestCase(unittest.TestCase):
         self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'IN_PROGRESS', 'prioridade': 'alta'}, headers=gestora)
         self.enviar_push.assert_not_called()
 
-    def test_conclusao_marca_resolvido_em_e_reabertura_limpa(self):
+    def test_conclusao_marca_resolvido_em_e_estado_final_nao_reabre(self):
+        # RS07: PENDING -> IN_PROGRESS -> RESOLVED; RESOLVED é final (antes era possível reabrir).
         demanda = self._criar()
         gestora = self._auth('gestora@example.com')
 
+        self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'IN_PROGRESS'}, headers=gestora)
         concluida = self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'RESOLVED'}, headers=gestora).get_json()
         self.assertIsNotNone(concluida['data']['demanda']['resolvedAt'])
 
-        reaberta = self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'IN_PROGRESS'}, headers=gestora).get_json()
-        self.assertIsNone(reaberta['data']['demanda']['resolvedAt'])
+        reaberta = self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'IN_PROGRESS'}, headers=gestora)
+        self.assertEqual(reaberta.status_code, 422)
+
+    def test_volta_para_pendente_limpa_resolvido_em(self):
+        demanda = self._criar()
+        gestora = self._auth('gestora@example.com')
+        self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'IN_PROGRESS'}, headers=gestora)
+        pendente = self.client.patch(f"/api/demandas/{demanda['id']}", json={'status': 'PENDING'}, headers=gestora)
+        self.assertEqual(pendente.status_code, 200)
+        self.assertIsNone(pendente.get_json()['data']['demanda']['resolvedAt'])
 
     # --- região --------------------------------------------------------------------------
 
@@ -158,6 +168,7 @@ class AcompanhamentoTestCase(unittest.TestCase):
         demanda = db.session.get(Demanda, d1['id'])
         demanda.created_at = datetime.datetime.utcnow() - datetime.timedelta(hours=10)
         db.session.commit()
+        self.client.patch(f"/api/demandas/{d1['id']}", json={'status': 'IN_PROGRESS'}, headers=self._auth('gestora@example.com'))
         self.client.patch(f"/api/demandas/{d1['id']}", json={'status': 'RESOLVED'}, headers=self._auth('gestora@example.com'))
         legado = Demanda(titulo='Demanda antiga concluída', descricao='Registrada antes das métricas.', categoria='infraestrutura',
                          localizacao='Rua Velha', prioridade='baixa', status='concluido', usuario_id=1,

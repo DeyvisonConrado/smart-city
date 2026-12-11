@@ -35,6 +35,21 @@ STATUS_POR_VALOR_ARMAZENADO = {
 }
 
 
+# RS07: transições de status permitidas (único lugar da regra; ver docs/decisoes.md, D12).
+# Estados finais (RESOLVED, REJECTED) não têm saída.
+TRANSICOES_STATUS = {
+    'PENDING': ('IN_PROGRESS', 'REJECTED'),
+    'IN_PROGRESS': ('RESOLVED', 'REJECTED', 'PENDING'),
+    'RESOLVED': (),
+    'REJECTED': (),
+}
+
+
+def transicao_permitida(status_atual: str, status_novo: str) -> bool:
+    """Status no formato da API. Repetir o status atual não é transição e é aceito."""
+    return status_atual == status_novo or status_novo in TRANSICOES_STATUS.get(status_atual, ())
+
+
 def valores_armazenados(mapeamento: dict, valor_api: str) -> list:
     """Todos os valores gravados no banco que a API apresenta como `valor_api` (para filtrar)."""
     return [armazenado for armazenado, api in mapeamento.items() if api == valor_api]
