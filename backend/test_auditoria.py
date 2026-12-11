@@ -160,6 +160,34 @@ class LogDeAcessoTestCase(BaseAuditoriaTestCase):
         self.assertEqual(self._registros('demanda.view'), [])
 
 
+class EventosDeTokenTestCase(BaseAuditoriaTestCase):
+    """RS12: 401/403 por token ausente, inválido ou perfil insuficiente geram evento de segurança."""
+
+    def test_token_invalido_gera_evento_persistido(self):
+        with self.assertLogs('seguranca', level='WARNING') as logs:
+            resposta = self.client.get('/api/demandas', headers={'Authorization': 'Bearer nao.e.jwt'})
+        self.assertEqual(resposta.status_code, 401)
+        self.assertEqual(logs.records[-1].event, 'security.invalid_token')
+        self.assertEqual(self._registros('security.invalid_token')[-1].after['motivo'], 'invalido')
+
+    def test_sem_token_so_vai_para_o_log(self):
+        with self.assertLogs('seguranca', level='WARNING') as logs:
+            self.assertEqual(self.client.get('/api/demandas').status_code, 401)
+        self.assertEqual(logs.records[-1].dados['motivo'], 'ausente')
+        self.assertEqual(self._registros('security.invalid_token'), [])
+
+    def test_refresh_como_access_gera_evento(self):
+        refresh = self.client.post('/auth/login', json={'email': 'ana@example.com', 'password': SENHA}).get_json()['data']['refresh_token']
+        self.client.get('/auth/me', headers={'Authorization': f'Bearer {refresh}'})
+        self.assertEqual(self._registros('security.invalid_token')[-1].after['motivo'], 'refresh_como_access')
+
+    def test_cidadao_nas_metricas_gera_forbidden(self):
+        resposta = self.client.get('/api/demandas/metricas', headers=self._auth())
+        self.assertEqual(resposta.status_code, 403)
+        registro = self._registros('security.forbidden')[-1]
+        self.assertEqual((registro.actor_email, registro.after['acao']), ('ana@example.com', 'perfil_insuficiente'))
+
+
 class AuditoriaSegurancaTestCase(BaseAuditoriaTestCase):
     """RS17: tentativa de escalada vira registro `denied`, sem valores sensíveis."""
 

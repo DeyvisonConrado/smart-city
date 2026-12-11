@@ -51,9 +51,10 @@ A exclusão definitiva de contas (`flask purge-deleted`) não apaga registros de
 ### D11. Eventos de segurança persistidos
 
 Eventos de segurança vão para o log (WARNING, campo `event`) e para `audit_log` com
-`outcome = denied`. Exceção: requisição **sem** token (401 "Token não fornecido") só vai
-para o log, para que tráfego anônimo não encha a tabela. Token inválido, expirado ou
-revogado é persistido.
+`outcome = denied`. Exceções, que só vão para o log: requisição **sem** token
+(401 "Token não fornecido") e token **expirado** (o app mobile recebe esse 401 a cada
+30 min e renova sozinho, o que encheria a tabela). Token inválido (assinatura errada),
+refresh usado como access e token revogado são persistidos.
 
 ### D12. Máquina de estados das demandas (RS07)
 

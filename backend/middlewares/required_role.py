@@ -3,6 +3,7 @@ from functools import wraps
 from flask import request
 
 from models.user import User
+from utils.eventos_seguranca import registrar_evento_seguranca
 from utils.responses import standard_response
 
 
@@ -19,6 +20,10 @@ def required_role(*papeis):
             if not user:
                 return standard_response(message="Usuário não encontrado", status_code=401)
             if user.role not in papeis:
+                registrar_evento_seguranca(
+                    'security.forbidden', usuario_id=user.id, acao='perfil_insuficiente',
+                    papel=user.role, papeis_exigidos=list(papeis),
+                )
                 return standard_response(
                     message="Acesso restrito a gestores públicos." if papeis == ('gestor',) else "Acesso negado.",
                     status_code=403
