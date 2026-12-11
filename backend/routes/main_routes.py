@@ -1,4 +1,9 @@
+import logging
 import os
+
+from sqlalchemy import text
+
+from config.extensions import db
 
 from flask import Blueprint, send_from_directory
 from utils.responses import standard_response
@@ -25,4 +30,18 @@ def swagger_spec():
 @main_bp.route('/health')
 @limiter.exempt
 def health_check():
+    # Leve de propósito (liveness): não consulta o banco.
     return standard_response(message="Healthy", status_code=200)
+
+
+@main_bp.route('/health/ready')
+@limiter.exempt
+def readiness_check():
+    """RS19 (readiness): a API só está pronta se o banco responde."""
+    try:
+        db.session.execute(text('SELECT 1'))
+    except Exception:
+        db.session.rollback()
+        logging.getLogger(__name__).warning('Banco indisponível no /health/ready', extra={'event': 'disponibilidade.banco_indisponivel'})
+        return standard_response(message="Serviço indisponível: banco de dados fora do ar.", status_code=503)
+    return standard_response(message="Ready", status_code=200)

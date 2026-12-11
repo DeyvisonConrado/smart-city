@@ -1,7 +1,13 @@
 import logging
 
+from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
 from utils.responses import standard_response
 from werkzeug.exceptions import HTTPException
+
+try:
+    from psycopg2 import OperationalError as PsycopgOperationalError
+except ImportError:  # pragma: no cover - psycopg2 sempre instalado em produção
+    PsycopgOperationalError = SQLAlchemyOperationalError
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +33,9 @@ class ErrorHandler:
         app.register_error_handler(405, self.handle_method_not_allowed)
         app.register_error_handler(413, self.handle_payload_too_large)
         app.register_error_handler(429, self.handle_too_many_requests)
+        # RS19: banco fora do ar responde 503 (não 500), e a API volta sozinha quando ele voltar.
+        app.register_error_handler(SQLAlchemyOperationalError, self.handle_database_unavailable)
+        app.register_error_handler(PsycopgOperationalError, self.handle_database_unavailable)
         app.register_error_handler(Exception, self.handle_generic_error)
 
     def handle_bad_request(self, e):
@@ -62,6 +71,19 @@ class ErrorHandler:
             retry_after = max(1, int(janela.reset_at - time.time()))
         response.headers['Retry-After'] = str(retry_after or 60)
         return response, status
+
+    def handle_database_unavailable(self, e):
+        from config.extensions import db
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        logger.warning("Banco de dados indisponível", extra={'event': 'disponibilidade.banco_indisponivel'})
+        return standard_response(
+            message="Serviço temporariamente indisponível. Tente novamente em instantes.",
+            data=None,
+            status_code=503
+        )
 
     def handle_payload_too_large(self, e):
         return standard_response(

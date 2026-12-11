@@ -287,5 +287,53 @@ class CorsTestCase(unittest.TestCase):
         resposta = self._preflight(client, 'http://localhost:3000')
         self.assertEqual(resposta.headers.get('Access-Control-Allow-Origin'), 'http://localhost:3000')
 
+
+class FalhaDoBancoTestCase(BaseSegurancaTestCase):
+    """Teste 7 (RS19): banco fora do ar = 503 no envelope; volta a 200 sem reiniciar."""
+
+    def _derrubar_banco(self):
+        from unittest import mock
+        from sqlalchemy.exc import OperationalError
+        from sqlalchemy.orm import Session
+        erro = OperationalError('SELECT 1', {}, Exception('connection refused'))
+        return mock.patch.object(Session, 'execute', side_effect=erro)
+
+    def test_health_ready_retorna_503_e_volta_a_200(self):
+        self.assertEqual(self.client.get('/health/ready').status_code, 200)
+        with self._derrubar_banco():
+            resposta = self.client.get('/health/ready')
+            self.assertEqual(resposta.status_code, 503)
+            self.assertEqual(resposta.get_json()['status_code'], 503)
+            # Liveness continua respondendo (não consulta o banco).
+            self.assertEqual(self.client.get('/health').status_code, 200)
+        self.assertEqual(self.client.get('/health/ready').status_code, 200)
+
+    def test_rota_de_negocio_retorna_503_sem_detalhe_e_se_recupera(self):
+        headers = self._auth()
+        with self._derrubar_banco():
+            resposta = self.client.get('/api/demandas', headers=headers)
+        self.assertEqual(resposta.status_code, 503)
+        texto = resposta.get_data(as_text=True)
+        self.assertNotIn('connection refused', texto)
+        self.assertNotIn('SELECT', texto)
+        self.assertEqual(self.client.get('/api/demandas', headers=headers).status_code, 200)
+
+
+class LimpezaDeTokensTestCase(BaseSegurancaTestCase):
+    """RS19: token_used_list não cresce para sempre."""
+
+    def test_apaga_so_registros_com_mais_de_8_dias(self):
+        from datetime import datetime, timedelta
+        from models.token_list import TokenUsedList
+        from utils.cleanup_tokens import limpar_tokens_antigos
+        antigo = TokenUsedList('antigo')
+        antigo.created_at = datetime.utcnow() - timedelta(days=9)
+        recente = TokenUsedList('recente')
+        recente.created_at = datetime.utcnow() - timedelta(days=2)
+        db.session.add_all([antigo, recente])
+        db.session.commit()
+        self.assertEqual(limpar_tokens_antigos(), 1)
+        self.assertEqual([t.token_id for t in TokenUsedList.query.all()], ['recente'])
+
 if __name__ == '__main__':
     unittest.main()

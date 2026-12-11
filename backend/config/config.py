@@ -60,6 +60,12 @@ def create_app():
     # RS18: segredos e conexão vêm só do ambiente, sem valor padrão no código.
     app.config['SQLALCHEMY_DATABASE_URI'] = _variavel_obrigatoria('DATABASE_URL')
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    # RS19: descarta conexões mortas antes de usar e recicla antes do timeout do provedor.
+    opcoes_banco = {'pool_pre_ping': True, 'pool_recycle': 280}
+    if app.config['SQLALCHEMY_DATABASE_URI'].startswith('postgres'):
+        # Consulta presa por mais de 10 s é cancelada no PostgreSQL (o SQLite não aceita a opção).
+        opcoes_banco['connect_args'] = {'options': '-c statement_timeout=10000', 'connect_timeout': 5}
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = opcoes_banco
 
     # Chave de assinatura dos JWT. Trocar o valor invalida todos os tokens emitidos.
     app.config['JWT_SECRET'] = _variavel_obrigatoria('JWT_SECRET')
