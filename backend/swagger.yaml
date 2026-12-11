@@ -1,8 +1,21 @@
 openapi: 3.0.0
 info:
   title: Smart City API
-  description: API para gerenciamento de demandas urbanas (ex. buracos na rua, iluminação).
-  version: 1.0.0
+  description: >-
+    API para gerenciamento de demandas urbanas (ex. buracos na rua, iluminação).
+
+
+    **Segurança (RS12 a RS21).** Todas as respostas usam o envelope `{data, message, status_code}`
+    e trazem o cabeçalho `X-Request-ID` (informe esse valor ao suporte). Respostas comuns a
+    qualquer rota: **413** corpo acima do limite (64 KB para JSON; 8 MB só no upload da foto),
+    **429** limite de requisições excedido (com `Retry-After`, em segundos), **503** serviço ou
+    banco indisponível. O token de acesso dura 30 minutos (`ACCESS_TOKEN_MINUTES`); renove com
+    `/auth/refresh`.
+
+
+    **Papéis:** `cidadao` (cria e acompanha as próprias demandas), `gestor` (só status, prioridade
+    e grupo das demandas do próprio departamento), `admin` (departamentos e promoção de gestores).
+  version: 1.1.0
 servers:
   - url: http://localhost:5000
     description: Servidor Local
@@ -13,7 +26,15 @@ tags:
   - name: Autenticação
   - name: Demandas
   - name: Painel do gestor
-    description: Indicadores operacionais (somente perfil gestor).
+    description: Indicadores operacionais (gestor do departamento ou admin).
+  - name: Administração
+    description: Departamentos e promoção de gestores (somente admin, RS08 e RS09).
+  - name: Grupos
+    description: Grupos do departamento e alocação de gestores (somente gestor, RS10 e RS11).
+  - name: LGPD
+    description: Direitos do titular (RS14).
+  - name: Saúde
+    description: Liveness e readiness (RS19).
 
 components:
   securitySchemes:
@@ -37,7 +58,16 @@ components:
           example: joao@email.com
         role:
           type: string
-          example: CITIZEN
+          enum: [cidadao, gestor, admin]
+          example: cidadao
+        departmentId:
+          type: integer
+          nullable: true
+          description: Departamento do gestor (Fase 8).
+        groupId:
+          type: integer
+          nullable: true
+          description: Grupo em que o gestor está alocado (Fase 8).
         createdAt:
           type: string
           format: date-time
@@ -87,6 +117,14 @@ components:
           format: date-time
           nullable: true
           description: Quando a demanda foi concluída ou recusada (base do tempo médio de atendimento).
+        departmentId:
+          type: integer
+          nullable: true
+          description: Departamento responsável, definido pela categoria na criação (null se nenhum atende).
+        groupId:
+          type: integer
+          nullable: true
+          description: Grupo do departamento que atende a demanda.
 
     InsightsRecifeResponse:
       type: object
@@ -153,6 +191,57 @@ components:
           type: number
           description: Concluídas / total (0 a 1).
           example: 0.25
+
+    Departamento:
+      type: object
+      properties:
+        id:
+          type: integer
+        nome:
+          type: string
+          example: Obras
+        descricao:
+          type: string
+          nullable: true
+        categorias:
+          type: array
+          items:
+            type: string
+          example: [ROAD_MAINTENANCE]
+        ativo:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        impacto:
+          type: object
+          properties:
+            gestores:
+              type: integer
+            grupos:
+              type: integer
+            demandas:
+              type: integer
+
+    DepartamentoInput:
+      type: object
+      additionalProperties: false
+      required: [nome]
+      properties:
+        nome:
+          type: string
+          minLength: 3
+          maxLength: 80
+          example: Obras
+        descricao:
+          type: string
+          nullable: true
+          maxLength: 500
+        categorias:
+          type: array
+          items:
+            type: string
+            enum: [ROAD_MAINTENANCE, PUBLIC_LIGHTING, GARBAGE_COLLECTION, SANITATION, INSPECTION, OTHER]
 
     StandardResponse:
       type: object
@@ -223,8 +312,10 @@ paths:
                 password:
                   type: string
                   format: password
-                  example: "123456"
-                  minLength: 6
+                  example: "Senha@123"
+                  minLength: 8
+                  maxLength: 72
+                  description: Mínimo 8 caracteres com maiúscula, minúscula, número e caractere especial.
       responses:
         '201':
           description: Usuário registrado com sucesso.
@@ -356,14 +447,77 @@ paths:
                   data: null
                   message: "Usuário não encontrado"
                   status_code: 404
+    delete:
+      summary: Excluir a própria conta (LGPD)
+      description: >-
+        Anonimiza nome e e-mail (valores aleatórios, não reversíveis), descarta a senha, apaga o
+        push token e invalida os tokens. As demandas continuam ligadas à conta anonimizada pelo
+        prazo de retenção. Exige a senha atual e `confirmar: true`. Limite: 5 por hora.
+      tags:
+        - LGPD
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, confirmar]
+              properties:
+                password:
+                  type: string
+                  format: password
+                confirmar:
+                  type: boolean
+                  enum: [true]
+      responses:
+        '200':
+          description: Conta excluída (dados pessoais anonimizados).
+        '400':
+          description: "Faltou a senha ou `confirmar: true`."
+        '403':
+          description: Senha incorreta.
+
+  /auth/me/export:
+    get:
+      summary: Exportar meus dados (LGPD, portabilidade)
+      description: Perfil e demandas do titular em JSON, sem hash de senha nem tokens. Limite de 5 por hora; acesso auditado.
+      tags:
+        - LGPD
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Exportação dos dados.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          gerado_em:
+                            type: string
+                            format: date-time
+                          perfil:
+                            type: object
+                          demandas:
+                            type: array
+                            items:
+                              type: object
 
   /auth/update:
     patch:
       summary: Atualizar nome e/ou senha do próprio usuário
       description: >-
-        Aceita apenas `username` e `password`. O perfil de acesso (`role`) não pode ser alterado
-        por esta rota (responde 403); contas de gestor são criadas no servidor com
-        `flask --app config.config:create_app create-gestor`.
+        Aceita apenas `username` e `password`. Qualquer outro campo (`role`, `email`, `id`,
+        `password_hash`, `created_at`...) responde **400** e é registrado como tentativa de
+        escalada de privilégio (RS17). Gestores são promovidos pelo admin
+        (`POST /api/admin/usuarios/{id}/promover`) ou pelo comando `create-gestor`.
       tags:
         - Autenticação
       security:
@@ -382,8 +536,10 @@ paths:
                   example: Ana Maria
                 password:
                   type: string
-                  minLength: 6
-                  example: novaSenha123
+                  minLength: 8
+                  maxLength: 72
+                  description: Mínimo 8 caracteres com maiúscula, minúscula, número e caractere especial.
+                  example: "Nova#Senha9"
       responses:
         '200':
           description: Perfil atualizado com sucesso.
@@ -401,25 +557,17 @@ paths:
                       status_code:
                         example: 200
         '400':
-          description: Nenhum dado fornecido no payload.
+          description: Nenhum dado, senha fora da regra ou campo não permitido (ex. `role`).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
                 example:
-                  data: null
-                  message: "Nenhum dado fornecido"
+                  data:
+                    errors:
+                      role: ["Campo não pode ser alterado por esta rota."]
+                  message: "Erro de validação"
                   status_code: 400
-        '403':
-          description: Tentativa de alterar o perfil de acesso (role).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-                example:
-                  data: null
-                  message: "O perfil de acesso não pode ser alterado por esta rota."
-                  status_code: 403
         '404':
           description: Usuário não encontrado.
           content:
@@ -736,6 +884,15 @@ paths:
           schema:
             type: integer
             default: 10
+            maximum: 100
+        - in: query
+          name: meu_grupo
+          description: >-
+            Só para gestor: demandas atribuídas ao grupo do gestor autenticado (o grupo vem do
+            usuário, nunca do cliente). Gestor sem grupo recebe lista vazia.
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: Lista de demandas paginada.
@@ -936,9 +1093,12 @@ paths:
     patch:
       summary: Atualizar Demanda
       description: >-
-        Cidadão edita as próprias (se pendentes) e não altera o status. Gestor edita qualquer
-        uma; quando muda o `status`, o autor recebe uma notificação push e a conclusão/recusa
-        grava `resolvedAt`.
+        Cidadão edita o conteúdo das próprias demandas pendentes e não altera status nem grupo.
+        Gestor (do departamento da demanda) e admin alteram **só** `status`, `prioridade` e
+        `grupo_id` (tabela 6.2): qualquer outro campo responde 403. O status segue a máquina de
+        estados (RS07): PENDING → IN_PROGRESS | REJECTED; IN_PROGRESS → RESOLVED | REJECTED |
+        PENDING; RESOLVED e REJECTED são finais. Transição inválida responde 422. Quando o status
+        muda, o autor recebe notificação push e a conclusão/recusa grava `resolvedAt`.
       tags:
         - Demandas
       security:
@@ -966,6 +1126,10 @@ paths:
                   type: string
                   nullable: true
                   enum: [CENTRO, NORTE, SUL, LESTE, OESTE]
+                grupo_id:
+                  type: integer
+                  nullable: true
+                  description: Só gestão. Grupo ativo do mesmo departamento da demanda (senão 422).
       responses:
         '200':
           description: Demanda atualizada com sucesso.
@@ -1142,3 +1306,344 @@ paths:
                 format: binary
         '404':
           description: Foto não encontrada.
+
+  /health:
+    get:
+      summary: Liveness
+      description: Responde 200 enquanto o processo está vivo. Não consulta o banco nem tem rate limit.
+      tags:
+        - Saúde
+      responses:
+        '200':
+          description: API no ar.
+
+  /health/ready:
+    get:
+      summary: Readiness
+      description: Executa `SELECT 1`. Responde 503 no envelope padrão se o banco estiver fora do ar.
+      tags:
+        - Saúde
+      responses:
+        '200':
+          description: API e banco prontos.
+        '503':
+          description: Banco indisponível.
+
+  /api/admin/departamentos:
+    get:
+      summary: Listar departamentos
+      description: Inclui o impacto (gestores, grupos ativos e demandas ligadas) de cada um.
+      tags:
+        - Administração
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de departamentos.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/StandardResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          departamentos:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Departamento'
+        '403':
+          description: Usuário não é admin.
+    post:
+      summary: Criar departamento
+      tags:
+        - Administração
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartamentoInput'
+      responses:
+        '201':
+          description: Departamento criado. Demandas sem departamento das categorias informadas passam a ser dele.
+        '400':
+          description: Erro de validação (campo desconhecido, tamanho, `<` `>` ou caractere de controle).
+        '403':
+          description: Usuário não é admin.
+        '409':
+          description: Já existe um departamento com este nome.
+
+  /api/admin/departamentos/{id}:
+    patch:
+      summary: Editar ou inativar departamento
+      description: >-
+        Inativação lógica: `{"ativo": false}` sem `"confirmar": true` responde 422 com o impacto
+        (gestores, grupos, demandas). Nada é apagado; vínculos e demandas são preservados, mas o
+        departamento deixa de receber demandas novas.
+      tags:
+        - Administração
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                nome:
+                  type: string
+                  minLength: 3
+                  maxLength: 80
+                descricao:
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                categorias:
+                  type: array
+                  items:
+                    type: string
+                    enum: [ROAD_MAINTENANCE, PUBLIC_LIGHTING, GARBAGE_COLLECTION, SANITATION, INSPECTION, OTHER]
+                ativo:
+                  type: boolean
+                confirmar:
+                  type: boolean
+      responses:
+        '200':
+          description: Departamento atualizado.
+        '400':
+          description: Erro de validação.
+        '404':
+          description: Departamento não encontrado.
+        '409':
+          description: Nome já usado por outro departamento.
+        '422':
+          description: Inativação sem confirmação (ver `data.impacto`).
+
+  /api/admin/usuarios/{id}/promover:
+    post:
+      summary: Promover cidadão a gestor de um departamento
+      description: Só contas de cidadão; só departamento existente e ativo. Auditado (quem promoveu, quem, departamento, quando).
+      tags:
+        - Administração
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [departamento_id]
+              properties:
+                departamento_id:
+                  type: integer
+      responses:
+        '200':
+          description: Usuário promovido a gestor.
+        '400':
+          description: Erro de validação.
+        '404':
+          description: Usuário não encontrado.
+        '409':
+          description: O usuário não é cidadão.
+        '422':
+          description: Departamento inexistente ou inativo.
+
+  /api/admin/gestores:
+    get:
+      summary: Listar gestores (revisão periódica das promoções)
+      tags:
+        - Administração
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Gestores com departamento, grupo e dados da promoção (`promovidoEm`, `promovidoPor`).
+
+  /api/grupos:
+    get:
+      summary: Listar grupos do meu departamento
+      tags:
+        - Grupos
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: incluir_inativos
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Grupos (com membros) do departamento do gestor autenticado.
+        '403':
+          description: Não é gestor, ou gestor sem departamento.
+    post:
+      summary: Criar grupo no meu departamento
+      description: O departamento vem do gestor autenticado; enviar `departamento_id` no corpo é erro 400.
+      tags:
+        - Grupos
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [nome]
+              properties:
+                nome:
+                  type: string
+                  minLength: 3
+                  maxLength: 80
+      responses:
+        '201':
+          description: Grupo criado.
+        '400':
+          description: Erro de validação.
+        '403':
+          description: Não é gestor, ou gestor sem departamento.
+        '409':
+          description: Já existe grupo ativo com este nome no departamento.
+
+  /api/grupos/{id}:
+    patch:
+      summary: Renomear, inativar ou reativar grupo
+      tags:
+        - Grupos
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                nome:
+                  type: string
+                  minLength: 3
+                  maxLength: 80
+                ativo:
+                  type: boolean
+      responses:
+        '200':
+          description: Grupo atualizado.
+        '403':
+          description: Grupo de outro departamento (registrado como tentativa de acesso não autorizado).
+        '404':
+          description: Grupo não encontrado.
+        '409':
+          description: Inativação com pessoas alocadas ou demandas atribuídas (contagem em `data`).
+    delete:
+      summary: Excluir grupo (lógico)
+      description: Marca `ativo = false`. Com pessoas alocadas ou demandas atribuídas responde 409 com a contagem, sem apagar.
+      tags:
+        - Grupos
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Grupo excluído.
+        '403':
+          description: Grupo de outro departamento.
+        '404':
+          description: Grupo não encontrado.
+        '409':
+          description: 'Há vínculos. Ex.: `{"membros": 1, "demandas": 2}`.'
+
+  /api/grupos/{id}/membros:
+    post:
+      summary: Alocar gestor no grupo
+      description: Só gestores do mesmo departamento, em grupo ativo. Fora do escopo = 403 auditado.
+      tags:
+        - Grupos
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [usuario_id]
+              properties:
+                usuario_id:
+                  type: integer
+      responses:
+        '200':
+          description: Pessoa alocada.
+        '403':
+          description: Usuário ou grupo fora do departamento.
+        '404':
+          description: Grupo ou usuário não encontrado.
+        '422':
+          description: Grupo inativo.
+
+  /api/grupos/{id}/membros/{usuario_id}:
+    delete:
+      summary: Desalocar gestor do grupo
+      tags:
+        - Grupos
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+        - in: path
+          name: usuario_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Pessoa removida do grupo.
+        '403':
+          description: Grupo de outro departamento.
+        '404':
+          description: A pessoa não está neste grupo.
