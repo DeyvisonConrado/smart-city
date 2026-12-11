@@ -3,6 +3,7 @@ import os
 import unittest
 from unittest import mock
 
+import apoio_testes  # noqa: F401  (JWT_SECRET e demais variáveis de teste)
 from services.insights_service import InsightsIndisponiveis, InsightsService
 
 BRUTOS = {

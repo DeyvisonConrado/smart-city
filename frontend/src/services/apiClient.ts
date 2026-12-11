@@ -1,8 +1,17 @@
 import axios from 'axios';
-const url = 'https://smart-city-0r5m.onrender.com/'
+
+// RS18: a URL da API vem do ambiente (NEXT_PUBLIC_API_URL, definida na Vercel).
+// O fallback para localhost só vale fora de produção.
+const baseURL =
+  process.env.NEXT_PUBLIC_API_URL ||
+  (process.env.NODE_ENV !== 'production' ? 'http://localhost:5000' : undefined);
+
+if (!baseURL && typeof window !== 'undefined') {
+  console.error('NEXT_PUBLIC_API_URL não configurada: o front não sabe onde está a API.');
+}
 
 const apiClient = axios.create({
-  baseURL: url || 'http://localhost:5000',
+  baseURL,
   headers: {
     'Content-Type': 'application/json',
   },

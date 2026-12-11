@@ -4,6 +4,7 @@ import unittest
 
 import jwt
 
+import apoio_testes  # noqa: F401  (JWT_SECRET e demais variáveis de teste)
 from app import create_app
 from config.extensions import db
 from models.user import User
@@ -64,7 +65,7 @@ class TiposDeTokenTestCase(unittest.TestCase):
         legado = jwt.encode(
             {'email': 'ana@example.com', 'jti': 'legado-1',
              'exp': datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)},
-            self.app.config['SECRET_KEY'], algorithm='HS256',
+            self.app.config['JWT_SECRET'], algorithm='HS256',
         )
         self.assertEqual(self.client.post('/auth/refresh', json={'refresh_token': legado}).status_code, 401)
 

@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
+import apoio_testes  # noqa: F401  (JWT_SECRET e demais variáveis de teste)
 # Configura o ambiente ANTES de importar a app (create_app lê as variáveis na criação).
 _UPLOAD_DIR = tempfile.mkdtemp(prefix='smartcity-uploads-')
 os.environ['UPLOAD_FOLDER'] = _UPLOAD_DIR

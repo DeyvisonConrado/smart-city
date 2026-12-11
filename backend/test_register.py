@@ -1,5 +1,6 @@
 import json
 import unittest
+import apoio_testes  # noqa: F401  (JWT_SECRET e demais variáveis de teste)
 from app import create_app
 from config.extensions import db
 from models.user import User

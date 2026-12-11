@@ -18,7 +18,7 @@ def required_token(f):
         try:
             payload =jwt.decode(
                 token,
-                current_app.config['SECRET_KEY'],
+                current_app.config['JWT_SECRET'],
                 algorithms=['HS256']
             )
 

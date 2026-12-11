@@ -17,6 +17,11 @@ TOKEN_REFRESH = 'refresh'
 class AuthService:
 
     @staticmethod
+    def _duracao_access() -> timedelta:
+        """Token de acesso curto (padrão 30 min, ACCESS_TOKEN_MINUTES); o refresh dura 7 dias."""
+        return timedelta(minutes=current_app.config.get('ACCESS_TOKEN_MINUTES', 30))
+
+    @staticmethod
     def _generate_token(email:str, expires_in: timedelta, token_type: str) -> tuple[str, str]:
         """Gera um access ou refresh token. Retorna (token, token_id)"""
         token_id = str(uuid.uuid4())
@@ -29,7 +34,7 @@ class AuthService:
                 'jti': token_id,
                 'type': token_type,
             },
-            current_app.config['SECRET_KEY'],
+            current_app.config['JWT_SECRET'],
             algorithm='HS256'
         )
 
@@ -59,7 +64,7 @@ class AuthService:
         if not user or not user.check_password(password):
             raise ValueError("E-mail ou senha incorretos.")
         
-        access_token, _ = AuthService._generate_token(email, timedelta(hours=1), TOKEN_ACCESS)
+        access_token, _ = AuthService._generate_token(email, AuthService._duracao_access(), TOKEN_ACCESS)
         refresh_token, _ = AuthService._generate_token(email, timedelta(days=7), TOKEN_REFRESH)
 
         return {
@@ -73,7 +78,7 @@ class AuthService:
         try:
             payload = jwt.decode(
                 token,
-                current_app.config['SECRET_KEY'],
+                current_app.config['JWT_SECRET'],
                 algorithms=['HS256']
             )
         except jwt.ExpiredSignatureError:
@@ -92,7 +97,7 @@ class AuthService:
         # invalidando o refresh token atual ao registrá-lo na tabela TokenUsedList
         TokenUsedList.add(payload['jti'])
 
-        new_access, _ = AuthService._generate_token(payload['email'], timedelta(hours=1), TOKEN_ACCESS)
+        new_access, _ = AuthService._generate_token(payload['email'], AuthService._duracao_access(), TOKEN_ACCESS)
         new_refresh, _ = AuthService._generate_token(payload['email'], timedelta(days=7), TOKEN_REFRESH)
 
         return  {
@@ -105,7 +110,7 @@ class AuthService:
         try:
             payload = jwt.decode(
                 token,
-                current_app.config['SECRET_KEY'],
+                current_app.config['JWT_SECRET'],
                 algorithms=['HS256']
             )
         except jwt.InvalidTokenError:
